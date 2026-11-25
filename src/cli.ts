@@ -7,6 +7,7 @@ import { domains } from "./commands/domains.js";
 import { emails } from "./commands/emails.js";
 import { inbound } from "./commands/inbound.js";
 import { send } from "./commands/send.js";
+import { streams } from "./commands/streams.js";
 import { suppressions } from "./commands/suppressions.js";
 import { templates } from "./commands/templates.js";
 import { webhooks } from "./commands/webhooks.js";
@@ -25,6 +26,7 @@ const COMMANDS: Record<string, Command | Group> = {
   webhooks,
   templates,
   suppressions,
+  streams,
   "api-keys": apiKeys,
   credits,
 };

@@ -42,6 +42,7 @@ export const send: Command = {
     header: { type: "string", multiple: true },
     attach: { type: "string", multiple: true },
     schedule: { type: "string" },
+    stream: { type: "string" },
     "idempotency-key": { type: "string" },
   },
   help: [
@@ -61,6 +62,7 @@ export const send: Command = {
     ['--header <"Name: value">', "Extra header; repeat for more"],
     ["--attach <path>", "Attach a file; repeat for more"],
     ["--schedule <time>", "Send later, at an RFC 3339 time such as 2026-11-01T09:00:00Z"],
+    ["--stream <name>", "Send in this stream (default: the key's stream, else transactional)"],
     ["--idempotency-key <key>", "Send at most once for this key"],
   ],
   notes: `Example:
@@ -71,7 +73,8 @@ export const send: Command = {
     if (!from) throw new UsageError("--from is required.");
     if (!to) throw new UsageError("--to is required.");
 
-    const params: SendEmailParams = { from, to: to.length === 1 ? to[0]! : to };
+    // `@postilon/node` 1.2.0 types have no `stream` yet; the API takes it.
+    const params: SendEmailParams & { stream?: string } = { from, to: to.length === 1 ? to[0]! : to };
     const cc = list(values, "cc");
     const bcc = list(values, "bcc");
     if (cc) params.cc = cc;
@@ -104,6 +107,8 @@ export const send: Command = {
     }
     const schedule = str(values, "schedule");
     if (schedule) params.scheduled_at = schedule;
+    const stream = str(values, "stream");
+    if (stream) params.stream = stream;
 
     const idempotencyKey = str(values, "idempotency-key");
     const sent = await ctx.client().emails.send(params, idempotencyKey ? { idempotencyKey } : {});

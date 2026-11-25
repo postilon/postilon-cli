@@ -63,11 +63,13 @@ describe("help and usage", () => {
   it("lists the commands, a group's commands and a command's options", async () => {
     const root = await cli(["--help"]);
     assert.equal(root.code, 0);
-    for (const name of ["login", "send", "emails", "domains", "inbound", "webhooks", "templates", "suppressions", "api-keys", "credits"]) {
+    for (const name of ["login", "send", "emails", "domains", "inbound", "webhooks", "templates", "suppressions", "streams", "api-keys", "credits"]) {
       assert.match(root.stdout, new RegExp(`^  ${name} `, "m"));
     }
     assert.match((await cli(["domains"])).stdout, /verify <domain>/);
     assert.match((await cli(["send", "--help"])).stdout, /--html-file <path>/);
+    assert.match((await cli(["send", "--help"])).stdout, /--stream <name>/);
+    assert.match((await cli(["streams"])).stdout, /create <name>/);
   });
 
   it("exits with 2 and makes no request on a usage error", async () => {
@@ -161,6 +163,7 @@ describe("send", () => {
       "--header", "X-Entity-Ref-ID: order-123",
       "--attach", "invoice.pdf",
       "--idempotency-key", "order-123",
+      "--stream", "receipts",
     ]);
     assert.equal(res.code, 0, res.stderr);
     assert.equal(res.stdout, "Queued msg_1 to jane@example.com, joe@example.com (test).\n");
@@ -180,6 +183,7 @@ describe("send", () => {
       tags: [{ name: "category", value: "receipt" }],
       headers: { "X-Entity-Ref-ID": "order-123" },
       attachments: [{ filename: "invoice.pdf", content_type: "application/pdf", content: Buffer.from("%PDF-1").toString("base64") }],
+      stream: "receipts",
     });
   });
 
@@ -329,6 +333,43 @@ describe("webhooks", () => {
     const res = await cli(["webhooks", "deliveries", "--webhook", "wh_1"]);
     assert.equal(calls[1].query.webhook_id, "wh_1");
     assert.equal(res.stdout, "No deliveries.\n");
+  });
+});
+
+describe("streams", () => {
+  it("lists, creates and removes streams", async () => {
+    const receipts = { name: "receipts", description: "Order receipts", default: false, created_at: "2026-11-05T09:00:00Z" };
+    const calls = mockFetch((c) => {
+      if (c.method === "GET") return json(200, page([{ name: "transactional", description: "", default: true, created_at: "2026-10-27T09:00:00Z" }, receipts]));
+      if (c.method === "POST") return json(201, receipts);
+      return json(200, { deleted: true });
+    });
+
+    const listed = await cli(["streams", "list"]);
+    assert.equal(listed.code, 0, listed.stderr);
+    assert.match(listed.stdout, /^NAME +DESCRIPTION +CREATED\n/);
+    assert.match(listed.stdout, /transactional \(default\) +2026-10-27 09:00/);
+    assert.match(listed.stdout, /receipts +Order receipts +2026-11-05 09:00/);
+
+    const created = await cli(["streams", "create", "receipts", "--description", "Order receipts"]);
+    assert.equal(created.code, 0, created.stderr);
+    assert.match(created.stdout, /Created the stream receipts/);
+    assert.deepEqual(calls[1].body, { name: "receipts", description: "Order receipts" });
+    assert.equal(calls[1].headers.get("authorization"), `Bearer ${KEY}`);
+
+    assert.equal((await cli(["streams", "create", "news"])).code, 0);
+    assert.deepEqual(calls[2].body, { name: "news" });
+
+    const deleted = await cli(["streams", "remove", "receipts"]);
+    assert.equal(deleted.stdout, "Deleted the stream receipts.\n");
+    assert.deepEqual([calls[3].method, calls[3].path], ["DELETE", "/v1/streams/receipts"]);
+  });
+
+  it("shows why a stream cannot be deleted", async () => {
+    mockFetch(() => json(409, { error: { code: "stream_in_use", message: "An active API key sends in this stream. Revoke or delete it first." } }));
+    const res = await cli(["streams", "remove", "receipts"]);
+    assert.equal(res.code, 1);
+    assert.equal(res.stderr, "Error: An active API key sends in this stream. Revoke or delete it first. (stream_in_use, HTTP 409)\n");
   });
 });
 

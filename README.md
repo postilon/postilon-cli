@@ -1,6 +1,6 @@
 # @postilon/cli
 
-Send email and manage your [Postilon](https://postilon.com) account from the terminal: domains, sent and received email, webhooks, templates, suppressions, API keys and credits. Needs Node.js 18.3 or later. Built on [`@postilon/node`](https://www.npmjs.com/package/@postilon/node).
+Send email and manage your [Postilon](https://postilon.com) account from the terminal: domains, sent and received email, webhooks, templates, suppressions, sending streams, API keys and credits. Needs Node.js 18.3 or later. Built on [`@postilon/node`](https://www.npmjs.com/package/@postilon/node).
 
 Full documentation: [postilon.com/docs/cli](https://postilon.com/docs/cli).
 
@@ -35,7 +35,7 @@ postilon send -f billing@acme.com -t jane@example.com -s "Receipt" \
 postilon send -f hello@acme.com -t jane@example.com --template tmpl_welcome --var name=Jane
 ```
 
-`send` also takes `--cc`, `--bcc`, `--reply-to`, `--header "Name: value"`, `--schedule <RFC 3339 time>` and `--idempotency-key`. Repeat `--to`, `--var`, `--tag` and `--attach` to give more than one, or list recipients with commas.
+`send` also takes `--cc`, `--bcc`, `--reply-to`, `--header "Name: value"`, `--schedule <RFC 3339 time>`, `--stream <name>` and `--idempotency-key`. Repeat `--to`, `--var`, `--tag` and `--attach` to give more than one, or list recipients with commas.
 
 ## Commands
 
@@ -49,6 +49,7 @@ postilon send -f hello@acme.com -t jane@example.com --template tmpl_welcome --va
 | `webhooks` | `list`, `get`, `add <url>`, `update`, `remove`, `test`, `events`, `deliveries`, `replay <delivery-id>` |
 | `templates` | `list`, `get`, `create <name>`, `update`, `remove` |
 | `suppressions` | `list`, `add <address>`, `remove <address>` |
+| `streams` | `list`, `create <name> [--description <text>]`, `remove <name>` |
 | `api-keys` | `list`, `create <name>`, `revoke <id>`, `remove <id>` |
 | `credits` | Show the credit balance |
 

@@ -92,7 +92,7 @@ export class Context {
     return new Postilon(this.requireKey(), { baseUrl: this.apiUrl() });
   }
 
-  /** For the endpoints `@postilon/node` does not cover yet (API keys, credits). */
+  /** For the endpoints `@postilon/node` does not cover yet (API keys, credits, streams). */
   async request<T>(method: string, path: string, { query, body }: { query?: Record<string, string | number | undefined>; body?: unknown } = {}): Promise<T> {
     const url = new URL(this.apiUrl() + path);
     for (const [name, value] of Object.entries(query ?? {})) {
