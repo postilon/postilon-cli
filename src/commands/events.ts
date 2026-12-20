@@ -1,5 +1,5 @@
 import type { SendEventParams } from "@postilon/node";
-import { str } from "../args.js";
+import { jsonObject, str } from "../args.js";
 import { UsageError, type Command, type Group } from "../context.js";
 import { listTable, number, when } from "../format.js";
 
@@ -28,17 +28,8 @@ const send: Command = {
     if (!event) throw new UsageError("--event is required.");
     if (!email === !contact) throw new UsageError("Pass --email or --contact, one of them.");
     const params: SendEventParams = email ? { event, email } : { event, contact_id: contact! };
-    const raw = str(values, "payload");
-    if (raw !== undefined) {
-      let payload: unknown;
-      try {
-        payload = JSON.parse(raw);
-      } catch {
-        throw new UsageError("--payload is not valid JSON.");
-      }
-      if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new UsageError("--payload takes a JSON object.");
-      params.payload = payload as Record<string, unknown>;
-    }
+    const payload = jsonObject(values, "payload");
+    if (payload) params.payload = payload;
     const idempotencyKey = str(values, "idempotency-key");
     const res = await ctx.client().events.send(params, idempotencyKey ? { idempotencyKey } : {});
     ctx.print(res, () => `Sent ${res.event}: started ${res.runs_started} automation run${res.runs_started === 1 ? "" : "s"}.`);

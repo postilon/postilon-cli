@@ -35,6 +35,20 @@ export function pairs(values: Values, name: string, separator: string): [string,
   });
 }
 
+/** `--payload '{"plan":"pro"}'`: a JSON object. */
+export function jsonObject(values: Values, name: string): Record<string, unknown> | undefined {
+  const raw = str(values, name);
+  if (raw === undefined) return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new UsageError(`--${name} is not valid JSON.`);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new UsageError(`--${name} takes a JSON object.`);
+  return value as Record<string, unknown>;
+}
+
 /** `on` or `off`. */
 export function onOff(values: Values, name: string): boolean | undefined {
   const v = str(values, name);

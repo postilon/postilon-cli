@@ -637,6 +637,83 @@ describe("automations and events", () => {
     assert.equal((await cli(["automations", "list", "--status", "on"])).code, 2);
   });
 
+  it("shows branches as a tree, with add to segment and update contact steps", async () => {
+    const branched = {
+      ...automation,
+      steps: [
+        { key: "welcome", type: "send_email", config: { from: "hello@acme.com", subject: "Welcome" } },
+        {
+          key: "is_pro",
+          type: "condition",
+          config: { type: "and", rules: [{ type: "rule", field: "event.plan", operator: "eq", value: "pro" }, { type: "rule", field: "contact.email", operator: "exists" }] },
+          branches: {
+            condition_met: [{ key: "join", type: "add_to_segment", config: { segment_id: "seg_1" } }],
+            condition_not_met: [
+              { key: "wait", type: "delay", config: { duration: "3 days" } },
+              { key: "mark", type: "contact_update", config: { unsubscribed: false, properties: { plan: "free", trial_ends: null } } },
+              { key: "has_card", type: "condition", config: { type: "rule", field: "contact.card", operator: "eq", value: { var: "event.card" } }, branches: { condition_met: [], condition_not_met: [] } },
+            ],
+          },
+        },
+      ],
+    };
+    const calls = mockFetch((c) => (c.path === "/v1/segments" ? json(200, page([{ id: "seg_1", name: "Customers" }])) : json(200, branched)));
+    const res = await cli(["automations", "get", "aut_1"]);
+    assert.equal(res.code, 0, res.stderr);
+    const steps = res.stdout.slice(res.stdout.indexOf("STEP")).trimEnd().split("\n").map((l) => l.trimEnd());
+    assert.deepEqual(steps, [
+      "STEP          TYPE            DETAIL",
+      "welcome       send_email      Welcome",
+      'is_pro        condition       event.plan eq "pro" and contact.email exists',
+      "  Yes",
+      "    join      add_to_segment  Customers (seg_1)",
+      "  No",
+      "    wait      delay           3 days",
+      "    mark      contact_update  unsubscribed=false, plan=free, trial_ends=null",
+      "    has_card  condition       contact.card eq event.card",
+      "      Yes                     Ends the run",
+      "      No                      Ends the run",
+    ]);
+    assert.deepEqual(calls.map((c) => c.path), ["/v1/automations/aut_1", "/v1/segments"]);
+
+    await cli(["automations", "get", "aut_1", "--json"]);
+    assert.equal(calls.length, 3, "--json needs no segment names");
+  });
+
+  it("shows the branch each run took", async () => {
+    mockFetch(() =>
+      json(200, page([{
+        id: "run_1", email: "jane@example.com", status: "completed", current_step: "upgrade", started_at: "2026-12-20T09:01:00Z",
+        steps: [
+          { key: "is_pro", type: "condition", status: "completed", branch: "condition_not_met" },
+          { key: "upgrade", type: "send_email", status: "completed", email_id: "msg_1" },
+        ],
+      }])),
+    );
+    const res = await cli(["automations", "runs", "aut_1"]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.match(res.stdout, /^ID +EMAIL +STATUS +STEP +BRANCH +STARTED$/m);
+    assert.match(res.stdout, /run_1 +jane@example\.com +completed +upgrade +is_pro: No +2026-12-20 09:01/);
+  });
+
+  it("sends a test of a step with a sample payload", async () => {
+    const calls = mockFetch(() => json(202, { sent: 1, email_ids: ["msg_1"] }));
+    const res = await cli(["automations", "test-step", "aut_1", "upgrade", "--to", "you@acme.com", "--payload", '{"plan":"free"}']);
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(res.stdout, "Sent 1 test: msg_1.\n");
+    assert.deepEqual([calls[0].method, calls[0].path], ["POST", "/v1/automations/aut_1/steps/upgrade/test"]);
+    assert.deepEqual(calls[0].body, { to: ["you@acme.com"], payload: { plan: "free" } });
+
+    for (const argv of [
+      ["automations", "test-step", "aut_1", "upgrade"],
+      ["automations", "test-step", "aut_1", "upgrade", "--to", "you@acme.com", "--payload", "[1]"],
+      ["automations", "test-step", "aut_1"],
+    ]) {
+      assert.equal((await cli(argv)).code, 2, argv.join(" "));
+    }
+    assert.equal(calls.length, 1);
+  });
+
   it("sends an event with a payload and an idempotency key", async () => {
     const calls = mockFetch(() => json(202, { object: "event", event: "user.created", runs_started: 1 }));
     const res = await cli(["events", "send", "--event", "user.created", "--email", "jane@example.com", "--payload", '{"plan":"pro"}', "--idempotency-key", "signup-1"]);
