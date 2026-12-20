@@ -41,10 +41,10 @@ export interface Command {
   run(ctx: Context, args: Args): Promise<void>;
 }
 
-/** Commands under one name, such as `emails list`. */
+/** Commands under one name, such as `emails list`, or a nested group, such as `domains tracking get`. */
 export interface Group {
   summary: string;
-  commands: Record<string, Command>;
+  commands: Record<string, Command | Group>;
 }
 
 export interface Key {

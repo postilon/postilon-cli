@@ -1,6 +1,6 @@
 # @postilon/cli
 
-Send email and manage your [Postilon](https://postilon.com) account from the terminal: domains, sent and received email, webhooks, templates, suppressions, sending streams, API keys and credits. Needs Node.js 18.3 or later. Built on [`@postilon/node`](https://www.npmjs.com/package/@postilon/node).
+Send email and manage your [Postilon](https://postilon.com) account from the terminal: domains, sent and received email, inboxes, webhooks, templates, suppressions, sending streams, contacts, segments, topics, broadcasts, automations, events, API keys and credits. Needs Node.js 18.3 or later. Built on [`@postilon/node`](https://www.npmjs.com/package/@postilon/node).
 
 Full documentation: [postilon.com/docs/cli](https://postilon.com/docs/cli).
 
@@ -37,6 +37,20 @@ postilon send -f hello@acme.com -t jane@example.com --template tmpl_welcome --va
 
 `send` also takes `--cc`, `--bcc`, `--reply-to`, `--header "Name: value"`, `--schedule <RFC 3339 time>`, `--stream <name>` and `--idempotency-key`. Repeat `--to`, `--var`, `--tag` and `--attach` to give more than one, or list recipients with commas.
 
+## Audience, broadcasts and automations
+
+```bash
+postilon contacts import customers.csv --segment seg_…
+postilon contacts create jane@example.com --first-name Jane --property plan=pro
+
+postilon broadcasts create --name "December news" -f "Acme <news@acme.com>" -s "What's new" \
+  --segment seg_… --html-file news.html --at 2026-12-24T09:00:00Z
+
+postilon events send --event user.created --email jane@example.com --payload '{"plan":"pro"}'
+```
+
+`--property key=value` is typed as the property is defined (`number`, `boolean` or `string`). A broadcast saved without `--send` or `--at` stays a draft. When a scheduled broadcast goes back to draft unsent, `broadcasts list` and `broadcasts get` show why (`card_required`, `contacts_over_limit` or `marketing_limit_reached`).
+
 ## Commands
 
 | Command | Subcommands |
@@ -45,11 +59,19 @@ postilon send -f hello@acme.com -t jane@example.com --template tmpl_welcome --va
 | `send` | Send an email |
 | `emails` | `list`, `get <id>`, `cancel <id>` |
 | `domains` | `list`, `get`, `add <name>`, `verify`, `update`, `remove` (take a name such as `acme.com` or a `dom_…` ID) |
+| `domains tracking` | `get <domain>`, `set <domain> <subdomain>`, `verify <domain>`, `remove <domain>` |
 | `inbound` | `list`, `get <id>`, `raw <id>`, `attachment <id> <index>` |
+| `inboxes` | `list`, `create <address>`, `remove <inbox>`, `threads <inbox>`, `thread <inbox> <thread-id>`, `reply <inbox> <thread-id>` |
 | `webhooks` | `list`, `get`, `add <url>`, `update`, `remove`, `test`, `events`, `deliveries`, `replay <delivery-id>` |
 | `templates` | `list`, `get`, `create <name>`, `update`, `remove` |
 | `suppressions` | `list`, `add <address>`, `remove <address>` |
 | `streams` | `list`, `create <name> [--description <text>]`, `remove <name>` |
+| `contacts` | `list`, `get`, `create <email>`, `update`, `remove`, `add-segment <contact> <segment-id>`, `remove-segment`, `import <file>` (take an address or a contact ID) |
+| `segments` | `list`, `create <name>`, `remove <id>`, `contacts <id>` |
+| `topics` | `list`, `create <name> --default <opt_in\|opt_out>`, `remove <id>` |
+| `broadcasts` | `list`, `get`, `create`, `send <id> [--at <time>]`, `test <id> --to <address>`, `cancel`, `recipients` |
+| `automations` | `list`, `get`, `activate`, `pause`, `runs <id>` |
+| `events` | `send --event <name> --email <address>`, `list` |
 | `api-keys` | `list`, `create <name>`, `revoke <id>`, `remove <id>` |
 | `credits` | Show the credit balance |
 

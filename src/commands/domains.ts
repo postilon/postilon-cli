@@ -1,4 +1,4 @@
-import type { DnsRecord, Domain, UpdateDomainParams } from "@postilon/node";
+import type { DnsRecord, Domain, TrackingDomain, UpdateDomainParams } from "@postilon/node";
 import { find, onOff, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Context, type Group } from "../context.js";
 import { details, listTable, table, when } from "../format.js";
@@ -127,4 +127,66 @@ const remove: Command = {
   },
 };
 
-export const domains: Group = { summary: "Add, verify and manage sending domains", commands: { list, get, add, verify, update, remove } };
+function trackingDetails(t: TrackingDomain): string {
+  return (
+    details([
+      ["Hostname", t.hostname],
+      ["Status", t.status],
+      ["Error", t.error],
+      ["Checked", when(t.checked_at)],
+      ["Created", when(t.created_at)],
+    ]) +
+    "\n\n" +
+    table(["TYPE", "NAME", "VALUE"], [[t.record.type, t.record.name, t.record.value]])
+  );
+}
+
+const trackingGet: Command = {
+  summary: "Show a domain's tracking subdomain",
+  args: ["<domain>"],
+  async run(ctx, { positionals: [domain] }) {
+    const t = await ctx.client().domains.getTracking(await domainId(ctx, domain!));
+    ctx.print(t, () =>
+      t.hostname === null
+        ? `${domain} has no tracking subdomain: tracked links and the open pixel use track.postilon.com.`
+        : trackingDetails(t),
+    );
+  },
+};
+
+const trackingSet: Command = {
+  summary: "Set a verified domain's tracking subdomain",
+  args: ["<domain>", "<subdomain>"],
+  notes: `<subdomain> is one label, such as links for links.acme.com. Example:
+  postilon domains tracking set acme.com links`,
+  async run(ctx, { positionals: [domain, subdomain] }) {
+    const t = await ctx.client().domains.setTracking(await domainId(ctx, domain!), { subdomain: subdomain! });
+    ctx.print(t, () => `${trackingDetails(t)}\n\nAdd this CNAME at your DNS provider, without a proxy, then run: postilon domains tracking verify ${domain}`);
+  },
+};
+
+const trackingVerify: Command = {
+  summary: "Check the tracking subdomain's CNAME and certificate now",
+  args: ["<domain>"],
+  async run(ctx, { positionals: [domain] }) {
+    const t = await ctx.client().domains.verifyTracking(await domainId(ctx, domain!));
+    ctx.print(t, () => trackingDetails(t));
+  },
+};
+
+const trackingRemove: Command = {
+  summary: "Remove the tracking subdomain",
+  args: ["<domain>"],
+  notes: "New emails go back to track.postilon.com; tracked links in emails already sent through the subdomain stop working.",
+  async run(ctx, { positionals: [domain] }) {
+    const res = await ctx.client().domains.deleteTracking(await domainId(ctx, domain!));
+    ctx.print(res, () => `Removed the tracking subdomain of ${domain}.`);
+  },
+};
+
+const tracking: Group = {
+  summary: "Manage a domain's tracking subdomain",
+  commands: { get: trackingGet, set: trackingSet, verify: trackingVerify, remove: trackingRemove },
+};
+
+export const domains: Group = { summary: "Add, verify and manage sending domains", commands: { list, get, add, verify, update, remove, tracking } };

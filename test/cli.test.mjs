@@ -29,7 +29,7 @@ function mockFetch(respond = () => json(200, {})) {
       path: url.pathname,
       query: Object.fromEntries(url.searchParams),
       headers: new Headers(init.headers),
-      body: init.body === undefined ? undefined : JSON.parse(init.body),
+      body: init.body === undefined ? undefined : init.body instanceof FormData ? init.body : JSON.parse(init.body),
     };
     calls.push(call);
     return respond(call);
@@ -63,10 +63,16 @@ describe("help and usage", () => {
   it("lists the commands, a group's commands and a command's options", async () => {
     const root = await cli(["--help"]);
     assert.equal(root.code, 0);
-    for (const name of ["login", "send", "emails", "domains", "inbound", "webhooks", "templates", "suppressions", "streams", "api-keys", "credits"]) {
+    for (const name of [
+      "login", "send", "emails", "domains", "inbound", "inboxes", "webhooks", "templates", "suppressions", "streams",
+      "contacts", "segments", "topics", "broadcasts", "automations", "events", "api-keys", "credits",
+    ]) {
       assert.match(root.stdout, new RegExp(`^  ${name} `, "m"));
     }
     assert.match((await cli(["domains"])).stdout, /verify <domain>/);
+    assert.match((await cli(["domains"])).stdout, /tracking <command>/);
+    assert.match((await cli(["domains", "tracking"])).stdout, /set <domain> <subdomain>/);
+    assert.match((await cli(["domains", "tracking", "set", "--help"])).stdout, /Usage: postilon domains tracking set <domain> <subdomain>/);
     assert.match((await cli(["send", "--help"])).stdout, /--html-file <path>/);
     assert.match((await cli(["send", "--help"])).stdout, /--stream <name>/);
     assert.match((await cli(["streams"])).stdout, /create <name>/);
@@ -74,7 +80,10 @@ describe("help and usage", () => {
 
   it("exits with 2 and makes no request on a usage error", async () => {
     const calls = mockFetch();
-    for (const argv of [["nope"], ["emails", "nope"], ["emails", "get"], ["emails", "get", "a", "b"], ["send", "--bogus"], ["send", "-t", "jane@example.com"]]) {
+    for (const argv of [
+      ["nope"], ["emails", "nope"], ["emails", "get"], ["emails", "get", "a", "b"], ["send", "--bogus"], ["send", "-t", "jane@example.com"],
+      ["domains", "tracking", "nope"], ["domains", "tracking", "set", "acme.com"],
+    ]) {
       const res = await cli(argv);
       assert.equal(res.code, 2, argv.join(" "));
       assert.match(res.stderr, /^Error: .*\nSee: postilon /);
@@ -401,5 +410,285 @@ describe("suppressions, API keys and credits", () => {
     const res = await cli(["credits"]);
     assert.equal(res.code, 1);
     assert.equal(res.stderr, "Error: This key can only send email. (insufficient_scope, HTTP 403)\n");
+  });
+});
+
+describe("domain tracking", () => {
+  const tracking = {
+    domain_id: "dom_1",
+    hostname: "links.acme.com",
+    status: "pending",
+    record: { type: "CNAME", name: "links.acme.com", value: "tracking.postilon.com", required: true },
+    available: true,
+    checked_at: null,
+    created_at: "2026-12-20T09:00:00Z",
+  };
+
+  it("sets, verifies and removes the tracking subdomain by ID", async () => {
+    const calls = mockFetch((c) => (c.method === "DELETE" ? json(200, { deleted: true }) : json(200, tracking)));
+    const set = await cli(["domains", "tracking", "set", "dom_1", "links"]);
+    assert.equal(set.code, 0, set.stderr);
+    assert.deepEqual([calls[0].method, calls[0].path, calls[0].body], ["PUT", "/v1/domains/dom_1/tracking", { subdomain: "links" }]);
+    assert.match(set.stdout, /CNAME +links\.acme\.com +tracking\.postilon\.com/);
+    assert.match(set.stdout, /postilon domains tracking verify dom_1/);
+
+    assert.equal((await cli(["domains", "tracking", "verify", "dom_1"])).code, 0);
+    assert.deepEqual([calls[1].method, calls[1].path], ["POST", "/v1/domains/dom_1/tracking/verify"]);
+
+    const removed = await cli(["domains", "tracking", "remove", "dom_1"]);
+    assert.equal(removed.stdout, "Removed the tracking subdomain of dom_1.\n");
+    assert.deepEqual([calls[2].method, calls[2].path], ["DELETE", "/v1/domains/dom_1/tracking"]);
+  });
+
+  it("says when a domain has no tracking subdomain", async () => {
+    mockFetch(() => json(200, { hostname: null, available: true }));
+    const res = await cli(["domains", "tracking", "get", "dom_1"]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.match(res.stdout, /dom_1 has no tracking subdomain/);
+  });
+});
+
+describe("contacts, segments and topics", () => {
+  const contact = {
+    id: "con_1",
+    email: "jane@example.com",
+    first_name: "Jane",
+    last_name: "",
+    unsubscribed: false,
+    properties: { plan: "pro", seats: 5 },
+    created_at: "2026-12-20T09:00:00Z",
+    updated_at: "2026-12-20T09:00:00Z",
+  };
+  const props = page([
+    { id: "prop_1", key: "plan", type: "string", fallback_value: null, created_at: "2026-12-01T09:00:00Z" },
+    { id: "prop_2", key: "seats", type: "number", fallback_value: null, created_at: "2026-12-01T09:00:00Z" },
+    { id: "prop_3", key: "vip", type: "boolean", fallback_value: null, created_at: "2026-12-01T09:00:00Z" },
+  ]);
+
+  it("creates a contact with properties typed as they are defined", async () => {
+    const calls = mockFetch((c) => (c.path === "/v1/contact-properties" ? json(200, props) : json(201, contact)));
+    const res = await cli([
+      "contacts", "create", "jane@example.com", "--first-name", "Jane",
+      "--property", "plan=pro", "--property", "seats=5", "--property", "vip=true", "--segment", "seg_1,seg_2",
+    ]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.deepEqual(calls[1].body, {
+      email: "jane@example.com",
+      first_name: "Jane",
+      properties: { plan: "pro", seats: 5, vip: true },
+      segments: [{ id: "seg_1" }, { id: "seg_2" }],
+    });
+    assert.match(res.stdout, /Properties +plan=pro, seats=5/);
+
+    assert.equal((await cli(["contacts", "create", "jane@example.com", "--property", "seats=many"])).code, 2);
+  });
+
+  it("updates, lists and moves a contact between segments", async () => {
+    const calls = mockFetch((c) => {
+      if (c.path === "/v1/contact-properties") return json(200, props);
+      if (c.path === "/v1/contacts") return json(200, page([contact]));
+      if (c.path.includes("/segments/")) return json(200, { contact: "jane@example.com", segment_id: "seg_1", member: c.method === "POST" });
+      return json(200, contact);
+    });
+    assert.equal((await cli(["contacts", "update", "jane@example.com", "--unsubscribe", "--property", "plan="])).code, 0);
+    assert.deepEqual([calls[1].method, calls[1].path, calls[1].body], ["PATCH", "/v1/contacts/jane%40example.com", { unsubscribed: true, properties: { plan: null } }]);
+    assert.equal((await cli(["contacts", "update", "con_1"])).code, 2);
+
+    const listed = await cli(["contacts", "list", "-q", "jane", "--segment", "seg_1"]);
+    assert.deepEqual(calls[2].query, { q: "jane", segment_id: "seg_1" });
+    assert.match(listed.stdout, /con_1 +jane@example\.com +Jane +yes/);
+
+    assert.equal((await cli(["contacts", "add-segment", "con_1", "seg_1"])).stdout, "Added con_1 to seg_1.\n");
+    assert.deepEqual([calls[3].method, calls[3].path], ["POST", "/v1/contacts/con_1/segments/seg_1"]);
+    assert.equal((await cli(["contacts", "remove-segment", "con_1", "seg_1"])).stdout, "Removed con_1 from seg_1.\n");
+    assert.equal(calls[4].method, "DELETE");
+  });
+
+  it("imports a CSV file as multipart form data", async () => {
+    writeFileSync(join(dir, "customers.csv"), "email,first_name\njane@example.com,Jane\n");
+    const calls = mockFetch(() =>
+      json(201, { id: "imp_1", filename: "customers.csv", status: "completed", rows: 1, created: 1, updated: 0, skipped: 0, invalid: 0, suppressed: 0, created_at: "2026-12-20T09:00:00Z" }),
+    );
+    const res = await cli(["contacts", "import", "customers.csv", "--on-conflict", "skip", "--segment", "seg_1"]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.deepEqual([calls[0].method, calls[0].path], ["POST", "/v1/contacts/imports"]);
+    const form = calls[0].body;
+    assert.equal(form.get("on_conflict"), "skip");
+    assert.equal(form.get("segments"), JSON.stringify([{ id: "seg_1" }]));
+    assert.equal(form.get("file").name, "customers.csv");
+    assert.equal(await form.get("file").text(), "email,first_name\njane@example.com,Jane\n");
+    assert.match(res.stdout, /Created +1/);
+    assert.equal((await cli(["contacts", "import", "customers.csv", "--on-conflict", "replace"])).code, 2);
+  });
+
+  it("lists a segment's contacts and creates topics", async () => {
+    const calls = mockFetch((c) =>
+      c.path === "/v1/topics"
+        ? json(201, { id: "top_1", name: "Product updates", description: "", default_subscription: "opt_in", visibility: "public", created_at: "2026-12-20T09:00:00Z" })
+        : json(200, page([contact])),
+    );
+    await cli(["segments", "contacts", "seg_1", "--limit", "10"]);
+    assert.deepEqual([calls[0].path, calls[0].query], ["/v1/segments/seg_1/contacts", { limit: "10" }]);
+
+    const created = await cli(["topics", "create", "Product updates", "--default", "opt_in", "--visibility", "public"]);
+    assert.equal(created.stdout, "Created the topic Product updates (top_1).\n");
+    assert.deepEqual(calls[1].body, { name: "Product updates", default_subscription: "opt_in", visibility: "public" });
+    assert.equal((await cli(["topics", "create", "News"])).code, 2);
+    assert.equal(calls.length, 2);
+  });
+});
+
+describe("broadcasts", () => {
+  const broadcast = {
+    id: "bc_1",
+    name: "December news",
+    from: "Acme <news@acme.com>",
+    reply_to: "",
+    subject: "What's new",
+    preview_text: "",
+    segment_id: "seg_1",
+    topic_id: "",
+    html: "",
+    text: "",
+    design: null,
+    status: "scheduled",
+    status_reason: "",
+    scheduled_at: "2026-12-24T09:00:00Z",
+    sent_at: null,
+    recipients: 0,
+    created_at: "2026-12-20T09:00:00Z",
+    updated_at: "2026-12-20T09:00:00Z",
+  };
+
+  it("creates and schedules a broadcast from an HTML file", async () => {
+    writeFileSync(join(dir, "news.html"), '<p>Hi</p><a href="{{ unsubscribe_url }}">Unsubscribe</a>');
+    const calls = mockFetch(() => json(201, broadcast));
+    const res = await cli([
+      "broadcasts", "create", "--name", "December news", "-f", "Acme <news@acme.com>", "-s", "What's new",
+      "--segment", "seg_1", "--html-file", "news.html", "--at", "2026-12-24T09:00:00Z",
+    ]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(res.stdout, "Scheduled bc_1 for 2026-12-24 09:00 UTC.\n");
+    assert.deepEqual(calls[0].body, {
+      name: "December news",
+      from: "Acme <news@acme.com>",
+      subject: "What's new",
+      segment_id: "seg_1",
+      html: '<p>Hi</p><a href="{{ unsubscribe_url }}">Unsubscribe</a>',
+      send: true,
+      scheduled_at: "2026-12-24T09:00:00Z",
+    });
+  });
+
+  it("shows why a broadcast went back to draft unsent", async () => {
+    const unsent = { ...broadcast, status: "draft", status_reason: "card_required" };
+    mockFetch((c) => (c.path === "/v1/broadcasts" ? json(200, page([unsent])) : json(200, unsent)));
+    assert.match((await cli(["broadcasts", "list"])).stdout, /bc_1 +December news +draft \(not sent: card_required\)/);
+    const got = await cli(["broadcasts", "get", "bc_1"]);
+    assert.match(got.stdout, /Not sent +no card on file/);
+  });
+
+  it("sends, tests, cancels and lists recipients", async () => {
+    const calls = mockFetch((c) => {
+      if (c.path.endsWith("/test")) return json(200, { sent: 2, email_ids: ["msg_1", "msg_2"] });
+      if (c.path.endsWith("/cancel")) return json(200, { broadcast: { ...broadcast, status: "canceled" }, canceled_emails: 12 });
+      if (c.path.endsWith("/recipients")) return json(200, page([{ email_id: "msg_3", to: "jane@example.com", status: "delivered", sent_at: "2026-12-24T09:00:05Z" }]));
+      return json(200, { ...broadcast, status: "sending", scheduled_at: null });
+    });
+    assert.equal((await cli(["broadcasts", "send", "bc_1"])).stdout, "Sending bc_1: sending.\n");
+    assert.deepEqual([calls[0].path, calls[0].body], ["/v1/broadcasts/bc_1/send", {}]);
+
+    assert.equal((await cli(["broadcasts", "test", "bc_1", "--to", "a@acme.com,b@acme.com"])).stdout, "Sent 2 tests: msg_1, msg_2.\n");
+    assert.deepEqual(calls[1].body, { to: ["a@acme.com", "b@acme.com"] });
+    assert.equal((await cli(["broadcasts", "test", "bc_1"])).code, 2);
+
+    assert.equal((await cli(["broadcasts", "cancel", "bc_1"])).stdout, "Canceled bc_1: stopped 12 queued emails.\n");
+
+    const recipients = await cli(["broadcasts", "recipients", "bc_1", "--status", "delivered"]);
+    assert.equal(calls[3].query.status, "delivered");
+    assert.match(recipients.stdout, /msg_3 +jane@example\.com +delivered/);
+  });
+});
+
+describe("automations and events", () => {
+  const automation = {
+    id: "aut_1",
+    name: "Welcome",
+    status: "active",
+    trigger: { type: "event", event_name: "user.created" },
+    steps: [{ key: "welcome", type: "send_email", config: { from: "hello@acme.com", subject: "Welcome" } }],
+    activated_at: "2026-12-20T09:00:00Z",
+    created_at: "2026-12-20T09:00:00Z",
+    updated_at: "2026-12-20T09:00:00Z",
+  };
+
+  it("activates an automation and filters its runs", async () => {
+    const calls = mockFetch((c) =>
+      c.path.endsWith("/runs")
+        ? json(200, page([{ id: "run_1", email: "jane@example.com", status: "quota_exceeded", status_reason: "card_required", current_step: "welcome", started_at: "2026-12-20T09:01:00Z" }]))
+        : json(200, automation),
+    );
+    assert.equal((await cli(["automations", "activate", "aut_1"])).stdout, "Activated aut_1: it runs on event user.created.\n");
+    assert.deepEqual([calls[0].method, calls[0].path], ["POST", "/v1/automations/aut_1/activate"]);
+
+    const runs = await cli(["automations", "runs", "aut_1", "--status", "running,quota_exceeded"]);
+    assert.equal(calls[1].query.status, "running,quota_exceeded");
+    assert.match(runs.stdout, /run_1 +jane@example\.com +quota_exceeded \(card_required\) +welcome/);
+    assert.equal((await cli(["automations", "list", "--status", "on"])).code, 2);
+  });
+
+  it("sends an event with a payload and an idempotency key", async () => {
+    const calls = mockFetch(() => json(202, { object: "event", event: "user.created", runs_started: 1 }));
+    const res = await cli(["events", "send", "--event", "user.created", "--email", "jane@example.com", "--payload", '{"plan":"pro"}', "--idempotency-key", "signup-1"]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(res.stdout, "Sent user.created: started 1 automation run.\n");
+    assert.equal(calls[0].path, "/v1/events/send");
+    assert.equal(calls[0].headers.get("idempotency-key"), "signup-1");
+    assert.deepEqual(calls[0].body, { event: "user.created", email: "jane@example.com", payload: { plan: "pro" } });
+
+    for (const argv of [
+      ["events", "send", "--email", "jane@example.com"],
+      ["events", "send", "--event", "x"],
+      ["events", "send", "--event", "x", "--email", "a@b.com", "--contact", "con_1"],
+      ["events", "send", "--event", "x", "--contact", "con_1", "--payload", "[1]"],
+      ["events", "send", "--event", "x", "--contact", "con_1", "--payload", "{nope"],
+    ]) {
+      assert.equal((await cli(argv)).code, 2, argv.join(" "));
+    }
+    assert.equal(calls.length, 1);
+  });
+});
+
+describe("inboxes", () => {
+  const inboundMessage = { id: "inb_1", thread_id: "thr_1", direction: "inbound", from: "jane@example.com", to: ["support@in.acme.com"], cc: [], bcc: [], reply_to: [], subject: "Help", message_id: "<a@x>", html: "", text: "My order is late.", attachments: [], read: false, received_at: "2026-12-20T09:00:00Z" };
+  const outboundMessage = { ...inboundMessage, id: "msg_1", direction: "outbound", from: "support@in.acme.com", to: ["jane@example.com"], text: "Looking into it.", status: "delivered", received_at: "2026-12-20T09:05:00Z" };
+
+  it("searches threads in folders", async () => {
+    const calls = mockFetch(() => json(200, page([])));
+    const res = await cli(["inboxes", "threads", "support@in.acme.com", "--folder", "inbox,archive", "--unread", "-q", "order"]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(calls[0].path, "/v1/inboxes/support%40in.acme.com/threads/search");
+    assert.deepEqual(calls[0].query, { folders: "inbox,archive", read: "false", query: "order" });
+    assert.equal(res.stdout, "No threads.\n");
+    assert.equal((await cli(["inboxes", "threads", "ibx_1", "--folder", "drafts"])).code, 2);
+  });
+
+  it("shows a thread and replies to its latest received message", async () => {
+    const calls = mockFetch((c) => {
+      if (c.path.endsWith("/emails")) return json(200, page([inboundMessage, outboundMessage]));
+      if (c.path.endsWith("/reply")) return json(202, { id: "msg_2", status: "queued", from: "support@in.acme.com", to: ["jane@example.com"], environment: "live", thread_id: "thr_1" });
+      return json(200, { object: "inbox_thread", id: "thr_1", subject: "Help", folder: "inbox", labels: [], email_count: 2 });
+    });
+    const shown = await cli(["inboxes", "thread", "ibx_1", "thr_1"]);
+    assert.equal(shown.code, 0, shown.stderr);
+    assert.match(shown.stdout, /My order is late\.[\s\S]*Looking into it\./);
+
+    const replied = await cli(["inboxes", "reply", "ibx_1", "thr_1", "--text", "Shipped today.", "--reply-all"]);
+    assert.equal(replied.code, 0, replied.stderr);
+    assert.equal(replied.stdout, "Queued msg_2 to jane@example.com in thr_1.\n");
+    const reply = calls.at(-1);
+    assert.equal(reply.path, "/v1/inboxes/ibx_1/threads/thr_1/emails/inb_1/reply");
+    assert.deepEqual(reply.body, { text: "Shipped today.", reply_all: true });
+    assert.equal((await cli(["inboxes", "reply", "ibx_1", "thr_1"])).code, 2);
   });
 });

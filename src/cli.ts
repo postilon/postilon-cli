@@ -3,13 +3,20 @@ import { parseArgs } from "node:util";
 import { PostilonError } from "@postilon/node";
 import { apiKeys, credits } from "./commands/api-keys.js";
 import { login, logout, whoami } from "./commands/auth.js";
+import { automations } from "./commands/automations.js";
+import { broadcasts } from "./commands/broadcasts.js";
+import { contacts } from "./commands/contacts.js";
 import { domains } from "./commands/domains.js";
 import { emails } from "./commands/emails.js";
+import { events } from "./commands/events.js";
 import { inbound } from "./commands/inbound.js";
+import { inboxes } from "./commands/inboxes.js";
+import { segments } from "./commands/segments.js";
 import { send } from "./commands/send.js";
 import { streams } from "./commands/streams.js";
 import { suppressions } from "./commands/suppressions.js";
 import { templates } from "./commands/templates.js";
+import { topics } from "./commands/topics.js";
 import { webhooks } from "./commands/webhooks.js";
 import { Context, UsageError, type Command, type Group, type Io, type Values } from "./context.js";
 
@@ -23,10 +30,17 @@ const COMMANDS: Record<string, Command | Group> = {
   emails,
   domains,
   inbound,
+  inboxes,
   webhooks,
   templates,
   suppressions,
   streams,
+  contacts,
+  segments,
+  topics,
+  broadcasts,
+  automations,
+  events,
   "api-keys": apiKeys,
   credits,
 };
@@ -64,7 +78,7 @@ function groupHelp(name: string, group: Group): string {
 Usage: postilon ${name} <command> [options]
 
 Commands:
-${rows(Object.entries(group.commands).map(([sub, cmd]) => [[sub, ...(cmd.args ?? [])].join(" "), cmd.summary]))}
+${rows(Object.entries(group.commands).map(([sub, cmd]) => [[sub, ...(isGroup(cmd) ? ["<command>"] : (cmd.args ?? []))].join(" "), cmd.summary]))}
 
 Run \`postilon ${name} <command> --help\` for its options.`;
 }
@@ -90,26 +104,24 @@ export async function run(argv: string[], io: Io): Promise<number> {
       print(VERSION);
       return 0;
     }
-    const entry = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
+    let entry = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
     if (!entry) throw new UsageError(`Unknown command "${name}".`);
 
-    let cmd: Command;
     let args = rest;
     path = name;
-    if (isGroup(entry)) {
-      const [sub, ...subRest] = rest;
+    while (isGroup(entry)) {
+      const [sub, ...subRest] = args;
       if (sub === undefined || sub === "-h" || sub === "--help") {
-        print(groupHelp(name, entry));
+        print(groupHelp(path, entry));
         return 0;
       }
-      const found = Object.hasOwn(entry.commands, sub) ? entry.commands[sub] : undefined;
-      if (!found) throw new UsageError(`Unknown command "${name} ${sub}".`);
-      cmd = found;
+      const found: Command | Group | undefined = Object.hasOwn(entry.commands, sub) ? entry.commands[sub] : undefined;
+      if (!found) throw new UsageError(`Unknown command "${path} ${sub}".`);
+      entry = found;
       args = subRest;
-      path = `${name} ${sub}`;
-    } else {
-      cmd = entry;
+      path = `${path} ${sub}`;
     }
+    const cmd = entry;
 
     let parsed: { values: Values; positionals: string[] };
     try {
