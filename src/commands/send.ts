@@ -35,7 +35,7 @@ export const send: Command = {
     "text-file": { type: "string" },
     html: { type: "string" },
     "html-file": { type: "string" },
-    "reply-to": { type: "string" },
+    "reply-to": { type: "string", multiple: true },
     template: { type: "string" },
     var: { type: "string", multiple: true },
     tag: { type: "string", multiple: true },
@@ -55,7 +55,7 @@ export const send: Command = {
     ["--text-file <path>", "Plain-text body from a file (- for standard input)"],
     ["--html <html>", "HTML body"],
     ["--html-file <path>", "HTML body from a file (- for standard input)"],
-    ["--reply-to <address>", "Reply-To address"],
+    ["--reply-to <address>", "Reply-To address; repeat for more"],
     ["--template <id>", "Template to render (tmpl_…)"],
     ["--var <name=value>", "Template variable; repeat for more"],
     ["--tag <name=value>", "Tag; repeat for more"],
@@ -84,8 +84,9 @@ export const send: Command = {
     const html = await content(ctx, values, "html");
     if (text !== undefined) params.text = text;
     if (html !== undefined) params.html = html;
-    const replyTo = str(values, "reply-to");
-    if (replyTo) params.reply_to = replyTo;
+    // Joined as one Reply-To value, which the API reads as a list of addresses.
+    const replyTo = values["reply-to"];
+    if (Array.isArray(replyTo) && replyTo.length) params.reply_to = replyTo.join(", ");
     const template = str(values, "template");
     if (template) params.template_id = template;
     const vars = pairs(values, "var", "=");
