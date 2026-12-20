@@ -1,4 +1,4 @@
-import type { CreateTemplateParams, Template } from "@postilon/node";
+import type { CreateTemplateParams, Template, TemplateVariable } from "@postilon/node";
 import { content, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Context, type Group, type Values } from "../context.js";
 import { details, listTable, truncate, when } from "../format.js";
@@ -30,12 +30,29 @@ async function templateParams(ctx: Context, values: Values): Promise<Partial<Cre
   return params;
 }
 
+/** `published`, `published, unpublished changes` or `draft`. */
+function templateStatus(t: Template): string {
+  return t.has_unpublished_versions ? `${t.status}, unpublished changes` : t.status;
+}
+
+/** `name (fallback "there")`, `total (number)`: each variable's type when not a string, and its fallback. */
+function variableList(vars: TemplateVariable[] | undefined): string | undefined {
+  return vars
+    ?.map((v) => {
+      const notes = [v.type === "number" ? "number" : "", v.fallback_value != null ? `fallback ${JSON.stringify(v.fallback_value)}` : ""].filter(Boolean);
+      return notes.length ? `${v.key} (${notes.join(", ")})` : v.key;
+    })
+    .join(", ");
+}
+
 function templateDetails(t: Template): string {
   let text = details([
     ["ID", t.id],
     ["Name", t.name],
+    ["Status", templateStatus(t)],
+    ["Published", when(t.published_at)],
     ["Subject", t.subject_template],
-    ["Variables", t.variables?.join(", ")],
+    ["Variables", variableList(t.variables)],
     ["Updated", when(t.updated_at)],
     ["Created", when(t.created_at)],
   ]);
@@ -52,9 +69,10 @@ const list: Command = {
     const paging = page(values);
     const templates = await ctx.client().templates.list(paging);
     ctx.print(templates, () =>
-      listTable(templates, paging.offset ?? 0, "templates", ["ID", "NAME", "SUBJECT", "UPDATED"], (t) => [
+      listTable(templates, paging.offset ?? 0, "templates", ["ID", "NAME", "STATUS", "SUBJECT", "UPDATED"], (t) => [
         t.id,
         truncate(t.name, 32),
+        templateStatus(t),
         truncate(t.subject_template),
         when(t.updated_at),
       ]),
@@ -76,7 +94,9 @@ const create: Command = {
   args: ["<name>"],
   options: contentOptions,
   help: contentHelp,
-  notes: `Example:
+  notes: `The template is a draft: publish it with \`postilon templates publish <id>\` before sending with it.
+
+Example:
   postilon templates create "Welcome" -s "Welcome, {{ name }}" --html-file welcome.html`,
   async run(ctx, { values, positionals: [name] }) {
     const t = await ctx.client().templates.create({ name: name!, ...(await templateParams(ctx, values)) });
@@ -85,7 +105,7 @@ const create: Command = {
 };
 
 const update: Command = {
-  summary: "Change a template",
+  summary: "Change a template's draft",
   args: ["<id>"],
   options: { ...contentOptions, name: { type: "string" } },
   help: [["--name <name>", "New name"], ...contentHelp],
@@ -99,6 +119,25 @@ const update: Command = {
   },
 };
 
+const publish: Command = {
+  summary: "Publish a template's draft",
+  args: ["<id>"],
+  notes: "Emails sent with the template from then on use the published version. Until a template is first published, sending with it fails.",
+  async run(ctx, { positionals: [id] }) {
+    const t = await ctx.client().templates.publish(id!);
+    ctx.print(t, () => `Published ${t.id}.`);
+  },
+};
+
+const duplicate: Command = {
+  summary: "Copy a template's draft into a new draft template",
+  args: ["<id>"],
+  async run(ctx, { positionals: [id] }) {
+    const t = await ctx.client().templates.duplicate(id!);
+    ctx.print(t, () => `Duplicated ${id} as ${t.id} (${t.name}).`);
+  },
+};
+
 const remove: Command = {
   summary: "Delete a template",
   args: ["<id>"],
@@ -108,4 +147,7 @@ const remove: Command = {
   },
 };
 
-export const templates: Group = { summary: "Manage email templates", commands: { list, get, create, update, remove } };
+export const templates: Group = {
+  summary: "Manage and publish email templates",
+  commands: { list, get, create, update, publish, duplicate, remove },
+};

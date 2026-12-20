@@ -35,7 +35,9 @@ postilon send -f billing@acme.com -t jane@example.com -s "Receipt" \
 postilon send -f hello@acme.com -t jane@example.com --template tmpl_welcome --var name=Jane
 ```
 
-`send` also takes `--cc`, `--bcc`, `--reply-to`, `--header "Name: value"`, `--schedule <RFC 3339 time>`, `--stream <name>` and `--idempotency-key`. Repeat `--to`, `--var`, `--tag` and `--attach` to give more than one, or list recipients with commas.
+`send` also takes `--cc`, `--bcc`, `--reply-to`, `--header "Name: value"`, `--schedule <RFC 3339 time>`, `--stream <name>` and `--idempotency-key`. Repeat `--to`, `--var`, `--tag` and `--attach` to give more than one, or list recipients with commas. `postilon emails reschedule <id> <time>` moves a scheduled email to another time.
+
+Emails are sent with a template's published version: `templates update` changes the draft, and `templates publish <id>` makes it the one that is sent. `templates list` and `templates get` show whether a template is a `draft`, `published` or has unpublished changes, and its variables with their type and fallback. `templates duplicate <id>` copies a template into a new draft.
 
 ## Audience, broadcasts and automations
 
@@ -59,13 +61,13 @@ postilon automations retry aut_… run_…
 | --- | --- |
 | `login`, `logout`, `whoami` | Save, remove and show the API key |
 | `send` | Send an email |
-| `emails` | `list`, `get <id>`, `cancel <id>` |
+| `emails` | `list`, `get <id>`, `reschedule <id> <time>`, `cancel <id>` |
 | `domains` | `list`, `get`, `add <name>`, `verify`, `update`, `remove` (take a name such as `acme.com` or a `dom_…` ID) |
 | `domains tracking` | `get <domain>`, `set <domain> <subdomain>`, `verify <domain>`, `remove <domain>` |
 | `inbound` | `list`, `get <id>`, `raw <id>`, `attachment <id> <index>` |
 | `inboxes` | `list`, `create <address>`, `remove <inbox>`, `threads <inbox>`, `thread <inbox> <thread-id>`, `reply <inbox> <thread-id>` |
 | `webhooks` | `list`, `get`, `add <url>`, `update`, `remove`, `test`, `events`, `deliveries`, `replay <delivery-id>` |
-| `templates` | `list`, `get`, `create <name>`, `update`, `remove` |
+| `templates` | `list`, `get`, `create <name>`, `update`, `publish <id>`, `duplicate <id>`, `remove` |
 | `suppressions` | `list`, `add <address>`, `remove <address>` |
 | `streams` | `list`, `create <name> [--description <text>]`, `remove <name>` |
 | `contacts` | `list`, `get`, `create <email>`, `update`, `remove`, `add-segment <contact> <segment-id>`, `remove-segment`, `import <file>` (take an address or a contact ID) |

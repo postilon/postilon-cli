@@ -254,6 +254,60 @@ describe("emails", () => {
     assert.equal(canceled.stdout, "Canceled msg_1.\n");
     assert.equal(calls[1].path, "/v1/emails/msg_1/cancel");
   });
+
+  it("reschedules a scheduled email", async () => {
+    const calls = mockFetch((c) => json(200, { id: "msg_1", status: "scheduled", scheduled_at: c.body.scheduled_at }));
+    const res = await cli(["emails", "reschedule", "msg_1", "2026-11-02T09:00:00Z"]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(res.stdout, "Rescheduled msg_1 for 2026-11-02 09:00 UTC.\n");
+    assert.deepEqual([calls[0].method, calls[0].path, calls[0].body], ["PATCH", "/v1/emails/msg_1", { scheduled_at: "2026-11-02T09:00:00Z" }]);
+    assert.equal((await cli(["emails", "reschedule", "msg_1"])).code, 2);
+  });
+});
+
+describe("templates", () => {
+  const template = {
+    id: "tmpl_1",
+    name: "Order shipped",
+    subject_template: "Order {{ order_id }}",
+    html_template: "<p>{{ total }}</p>",
+    text_template: "",
+    variables: [
+      { key: "name", type: "string", fallback_value: "there" },
+      { key: "order_id", type: "string", fallback_value: null },
+      { key: "total", type: "number", fallback_value: 0 },
+    ],
+    status: "published",
+    published_at: "2026-12-20T09:00:00Z",
+    has_unpublished_versions: true,
+    updated_at: "2026-12-20T10:00:00Z",
+    created_at: "2026-12-19T09:00:00Z",
+  };
+
+  it("shows a template's status and variables", async () => {
+    mockFetch((c) => (c.path === "/v1/templates" ? json(200, page([template, { ...template, id: "tmpl_2", status: "draft", published_at: null, has_unpublished_versions: false }])) : json(200, template)));
+    const list = await cli(["templates", "list"]);
+    assert.equal(list.code, 0, list.stderr);
+    assert.match(list.stdout, /^ID +NAME +STATUS +SUBJECT +UPDATED\n/);
+    assert.match(list.stdout, /tmpl_1 +Order shipped +published, unpublished changes +Order \{\{ order_id \}\}/);
+    assert.match(list.stdout, /tmpl_2 +Order shipped +draft +Order/);
+
+    const got = await cli(["templates", "get", "tmpl_1"]);
+    assert.match(got.stdout, /Status +published, unpublished changes\n/);
+    assert.match(got.stdout, /Published +2026-12-20 09:00\n/);
+    assert.match(got.stdout, /Variables +name \(fallback "there"\), order_id, total \(number, fallback 0\)\n/);
+  });
+
+  it("publishes and duplicates a template", async () => {
+    const calls = mockFetch((c) =>
+      c.path.endsWith("/duplicate")
+        ? json(201, { ...template, id: "tmpl_2", name: "Order shipped (copy)", status: "draft", published_at: null, has_unpublished_versions: false })
+        : json(200, { ...template, has_unpublished_versions: false }),
+    );
+    assert.equal((await cli(["templates", "publish", "tmpl_1"])).stdout, "Published tmpl_1.\n");
+    assert.equal((await cli(["templates", "duplicate", "tmpl_1"])).stdout, "Duplicated tmpl_1 as tmpl_2 (Order shipped (copy)).\n");
+    assert.deepEqual(calls.map((c) => [c.method, c.path]), [["POST", "/v1/templates/tmpl_1/publish"], ["POST", "/v1/templates/tmpl_1/duplicate"]]);
+  });
 });
 
 describe("domains", () => {
@@ -635,6 +689,13 @@ describe("automations and events", () => {
     assert.equal(calls[1].query.status, "running,quota_exceeded");
     assert.match(runs.stdout, /run_1 +jane@example\.com +quota_exceeded \(card_required\) +welcome/);
     assert.equal((await cli(["automations", "list", "--status", "on"])).code, 2);
+  });
+
+  it("shows run counts with canceled runs", async () => {
+    mockFetch(() => json(200, { ...automation, stats: { runs: 9, running: 1, completed: 4, failed: 1, canceled: 2, skipped: 1, quota_exceeded: 0, emails: 5 } }));
+    const res = await cli(["automations", "get", "aut_1"]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.match(res.stdout, /RUNS +RUNNING +COMPLETED +FAILED +CANCELED +SKIPPED +QUOTA EXCEEDED +EMAILS\n9 +1 +4 +1 +2 +1 +0 +5/);
   });
 
   it("shows branches as a tree, with add to segment and update contact steps", async () => {
