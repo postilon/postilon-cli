@@ -3,10 +3,7 @@ import { jsonObject, list as listOf, page, pageHelp, pageOptions, str } from "..
 import { UsageError, type Command, type Group } from "../context.js";
 import { details, listTable, number, table, truncate, when } from "../format.js";
 
-/**
- * A step as the API returns it: also `add_to_segment` and `contact_update`,
- * which @postilon/node's `AutomationStep` does not list yet.
- */
+/** A step as the API returns it, loosely typed, so a step type added later still shows. */
 interface Step {
   key: string;
   type: string;
@@ -33,15 +30,23 @@ function condition(c: AutomationCondition | undefined): string {
   return `${c.field} ${c.operator} ${isVar ? String((v as { var: unknown }).var) : JSON.stringify(v)}`;
 }
 
-/** `first_name=Ann, plan=pro, trial_ends=null`: properties next to the other fields. */
+/** `first_name=Ann, plan=event.plan, trial_ends=null`: properties next to the other fields, variables by name. */
 function changes(c: Record<string, unknown> = {}): string {
   const { properties, ...fields } = c;
+  const value = (v: unknown) =>
+    typeof v === "string" ? v : v !== null && typeof v === "object" && "var" in v ? String((v as { var: unknown }).var) : JSON.stringify(v);
   return Object.entries({ ...fields, ...(properties as Record<string, unknown> | undefined) })
-    .map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`)
+    .map(([k, v]) => `${k}=${value(v)}`)
     .join(", ");
 }
 
-function stepDetail(s: Step, segments: Map<string, string>): string {
+/** `Customers (seg_1)`: a segment's or topic's name with its ID, or the ID alone. */
+function named(id: unknown, names: Map<string, string>): string {
+  const name = names.get(String(id ?? ""));
+  return name ? `${name} (${id})` : String(id ?? "");
+}
+
+function stepDetail(s: Step, names: Map<string, string>): string {
   const c = s.config ?? {};
   switch (s.type) {
     case "send_email":
@@ -50,27 +55,34 @@ function stepDetail(s: Step, segments: Map<string, string>): string {
       return String(c.duration ?? "");
     case "condition":
       return truncate(condition(c as AutomationCondition));
-    case "add_to_segment": {
-      const id = String(c.segment_id ?? "");
-      const name = segments.get(id);
-      return name ? `${name} (${id})` : id;
-    }
+    case "add_to_segment":
+      return named(c.segment_id, names);
     case "contact_update":
       return truncate(changes(c));
+    case "wait_for_event": {
+      const filter = c.filter_rule ? ` if ${condition(c.filter_rule as AutomationCondition)}` : "";
+      return truncate(`Wait for ${c.event_name ?? ""} up to ${c.timeout ?? "30 days"}${filter}`);
+    }
+    case "topic_update":
+      return `${c.subscription === "opt_out" ? "Opt out of" : "Opt in to"} ${named(c.topic_id, names)}`;
+    case "skip_repeats":
+      return c.skip === "always" ? "Skip repeats always" : `Skip repeats for ${c.duration ?? ""}`;
+    case "contact_delete":
+      return "Delete contact";
     default:
       return "";
   }
 }
 
 /** One row per step; a condition's branches follow it as indented Yes and No rows. */
-function stepRows(steps: Step[], segments: Map<string, string>, depth = 0): string[][] {
+function stepRows(steps: Step[], names: Map<string, string>, depth = 0): string[][] {
   const pad = "  ".repeat(depth);
   const branch = (label: string, list: Step[]) => [
     [`${pad}  ${label}`, "", list.length ? "" : "Ends the run"],
-    ...stepRows(list, segments, depth + 2),
+    ...stepRows(list, names, depth + 2),
   ];
   return steps.flatMap((s) => [
-    [pad + s.key, s.type, stepDetail(s, segments)],
+    [pad + s.key, s.type, stepDetail(s, names)],
     ...(s.branches ? [...branch("Yes", s.branches.condition_met), ...branch("No", s.branches.condition_not_met)] : []),
   ]);
 }
@@ -79,7 +91,7 @@ function hasStep(steps: Step[], type: string): boolean {
   return steps.some((s) => s.type === type || (s.branches && (hasStep(s.branches.condition_met, type) || hasStep(s.branches.condition_not_met, type))));
 }
 
-function automationDetails(a: Automation, segments: Map<string, string>): string {
+function automationDetails(a: Automation, names: Map<string, string>): string {
   let text = details([
     ["ID", a.id],
     ["Name", a.name],
@@ -90,7 +102,7 @@ function automationDetails(a: Automation, segments: Map<string, string>): string
     ["Updated", when(a.updated_at)],
   ]);
   if (a.steps.length) {
-    text += "\n\n" + table(["STEP", "TYPE", "DETAIL"], stepRows(a.steps as Step[], segments));
+    text += "\n\n" + table(["STEP", "TYPE", "DETAIL"], stepRows(a.steps as Step[], names));
   }
   if (a.stats) {
     const s = a.stats;
@@ -108,6 +120,19 @@ function automationDetails(a: Automation, segments: Map<string, string>): string
 function branches(r: AutomationRun): string {
   const taken = (r.steps ?? []).filter((s) => s.branch).map((s) => `${s.key}: ${s.branch === "condition_met" ? "Yes" : "No"}`);
   return taken.join(", ") || "-";
+}
+
+/** `wait_payment: received`, `wait_payment: waiting until 2026-12-23 09:00`: each wait for event, or `-`. */
+function waits(r: AutomationRun): string {
+  const outcome = (s: AutomationRun["steps"][number]) =>
+    s.status === "waiting" ? `waiting until ${when(s.until)}` : s.reason === "timed_out" ? "timed out" : (s.reason ?? s.status);
+  const waited = (r.steps ?? []).filter((s) => s.type === "wait_for_event").map((s) => `${s.key}: ${outcome(s)}`);
+  return waited.join(", ") || "-";
+}
+
+/** `retry of run_1`, `retried as run_2`, or `-`. */
+function retry(r: AutomationRun): string {
+  return [r.retry_of && `retry of ${r.retry_of}`, r.retried_run_id && `retried as ${r.retried_run_id}`].filter(Boolean).join(", ") || "-";
 }
 
 const list: Command = {
@@ -140,13 +165,17 @@ const get: Command = {
   async run(ctx, { positionals: [id] }) {
     const client = ctx.client();
     const a = await client.automations.get(id!);
-    // Segment names for add_to_segment steps; their IDs alone if the list cannot be read.
-    const segments = new Map<string, string>();
+    // Segment and topic names for add_to_segment and topic_update steps; their IDs alone if a list cannot be read.
+    const names = new Map<string, string>();
     if (!ctx.json && hasStep(a.steps as Step[], "add_to_segment")) {
       const list = await client.segments.list().catch(() => undefined);
-      for (const s of list?.data ?? []) segments.set(s.id, s.name);
+      for (const s of list?.data ?? []) names.set(s.id, s.name);
     }
-    ctx.print(a, () => automationDetails(a, segments));
+    if (!ctx.json && hasStep(a.steps as Step[], "topic_update")) {
+      const list = await client.topics.list().catch(() => undefined);
+      for (const t of list?.data ?? []) names.set(t.id, t.name);
+    }
+    ctx.print(a, () => automationDetails(a, names));
   },
 };
 
@@ -179,12 +208,14 @@ const runs: Command = {
     const status = listOf(values, "status") as AutomationRunStatus[] | undefined;
     const list = await ctx.client().automations.listRuns(id!, { ...paging, status });
     ctx.print(list, () =>
-      listTable(list, paging.offset ?? 0, "runs", ["ID", "EMAIL", "STATUS", "STEP", "BRANCH", "STARTED"], (r) => [
+      listTable(list, paging.offset ?? 0, "runs", ["ID", "EMAIL", "STATUS", "STEP", "BRANCH", "WAIT", "RETRY", "STARTED"], (r) => [
         r.id,
         r.email,
         r.status_reason ? `${r.status} (${r.status_reason})` : r.status,
         r.current_step,
         branches(r),
+        waits(r),
+        retry(r),
         when(r.started_at),
       ]),
     );
@@ -212,7 +243,19 @@ Example:
   },
 };
 
+const retryRun: Command = {
+  summary: "Retry a failed or quota_exceeded run",
+  args: ["<id>", "<run-id>"],
+  notes: `The automation must be active. A failed run starts again from the trigger as a new run, with the same event:
+once, within 30 days of failing, and only if it sent no email. A quota_exceeded run goes on at once, when a card
+is on file and the month's broadcast emails allow it. It sends real email, so it needs a live API key.`,
+  async run(ctx, { positionals: [id, runId] }) {
+    const r = await ctx.client().automations.retryRun(id!, runId!);
+    ctx.print(r, () => (r.id === runId ? `Retried ${r.id}: it goes on (${r.status}).` : `Retried ${runId} as ${r.id} (${r.status}).`));
+  },
+};
+
 export const automations: Group = {
-  summary: "Follow, activate, pause and test automations",
-  commands: { list, get, activate, pause, runs, "test-step": testStep },
+  summary: "Follow, activate, pause and test automations, and retry runs",
+  commands: { list, get, activate, pause, runs, retry: retryRun, "test-step": testStep },
 };

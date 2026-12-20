@@ -692,8 +692,84 @@ describe("automations and events", () => {
     );
     const res = await cli(["automations", "runs", "aut_1"]);
     assert.equal(res.code, 0, res.stderr);
-    assert.match(res.stdout, /^ID +EMAIL +STATUS +STEP +BRANCH +STARTED$/m);
-    assert.match(res.stdout, /run_1 +jane@example\.com +completed +upgrade +is_pro: No +2026-12-20 09:01/);
+    assert.match(res.stdout, /^ID +EMAIL +STATUS +STEP +BRANCH +WAIT +RETRY +STARTED$/m);
+    assert.match(res.stdout, /run_1 +jane@example\.com +completed +upgrade +is_pro: No +- +- +2026-12-20 09:01/);
+  });
+
+  it("shows wait for event, topic, skip repeats and delete contact steps", async () => {
+    const steps = {
+      ...automation,
+      steps: [
+        { key: "once", type: "skip_repeats", config: { skip: "for", duration: "7 days" } },
+        { key: "first", type: "skip_repeats", config: { skip: "always" } },
+        { key: "wait_payment", type: "wait_for_event", config: { event_name: "payment.succeeded", timeout: "3 days" } },
+        { key: "wait_order", type: "wait_for_event", config: { event_name: "order.paid", filter_rule: { type: "rule", field: "event.order_id", operator: "eq", value: { var: "event.order_id" } } } },
+        { key: "save_plan", type: "contact_update", config: { first_name: { var: "contact.first_name" }, properties: { plan: { var: "event.plan" } } } },
+        { key: "tips_in", type: "topic_update", config: { topic_id: "top_1", subscription: "opt_in" } },
+        { key: "tips_out", type: "topic_update", config: { topic_id: "top_2", subscription: "opt_out" } },
+        { key: "remove", type: "contact_delete", config: {} },
+      ],
+    };
+    const calls = mockFetch((c) => (c.path === "/v1/topics" ? json(200, page([{ id: "top_1", name: "Product tips" }])) : json(200, steps)));
+    const res = await cli(["automations", "get", "aut_1"]);
+    assert.equal(res.code, 0, res.stderr);
+    const rows = res.stdout.slice(res.stdout.indexOf("STEP")).trimEnd().split("\n").map((l) => l.trimEnd());
+    assert.deepEqual(rows, [
+      "STEP          TYPE            DETAIL",
+      "once          skip_repeats    Skip repeats for 7 days",
+      "first         skip_repeats    Skip repeats always",
+      "wait_payment  wait_for_event  Wait for payment.succeeded up to 3 days",
+      "wait_order    wait_for_event  Wait for order.paid up to 30 days if event.orde…",
+      "save_plan     contact_update  first_name=contact.first_name, plan=event.plan",
+      "tips_in       topic_update    Opt in to Product tips (top_1)",
+      "tips_out      topic_update    Opt out of top_2",
+      "remove        contact_delete  Delete contact",
+    ]);
+    assert.deepEqual(calls.map((c) => c.path), ["/v1/automations/aut_1", "/v1/topics"]);
+  });
+
+  it("shows what each run waited for, and its retries", async () => {
+    mockFetch(() =>
+      json(200, page([
+        {
+          id: "run_3", email: "jane@example.com", status: "running", current_step: "wait_ship", started_at: "2026-12-20T09:01:00Z", retry_of: "run_1",
+          steps: [
+            { key: "wait_pay", type: "wait_for_event", status: "completed", reason: "received", event_name: "payment.succeeded" },
+            { key: "wait_ship", type: "wait_for_event", status: "waiting", event_name: "order.shipped", until: "2026-12-23T09:01:00Z" },
+          ],
+        },
+        {
+          id: "run_2", email: "ann@example.com", status: "completed", current_step: "remind", started_at: "2026-12-19T09:01:00Z",
+          steps: [{ key: "wait_pay", type: "wait_for_event", status: "completed", reason: "timed_out", event_name: "payment.succeeded" }],
+        },
+        { id: "run_1", email: "jane@example.com", status: "failed", status_reason: "topic_not_found", current_step: "tips", started_at: "2026-12-18T09:01:00Z", retried_run_id: "run_3", steps: [] },
+      ])),
+    );
+    const res = await cli(["automations", "runs", "aut_1"]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.match(res.stdout, /run_3 +jane@example\.com +running +wait_ship +- +wait_pay: received, wait_ship: waiting until 2026-12-23 09:01 +retry of run_1 +2026-12-20 09:01/);
+    assert.match(res.stdout, /run_2 +ann@example\.com +completed +remind +- +wait_pay: timed out +- +2026-12-19 09:01/);
+    assert.match(res.stdout, /run_1 +jane@example\.com +failed \(topic_not_found\) +tips +- +- +retried as run_3 +2026-12-18 09:01/);
+  });
+
+  it("retries a run", async () => {
+    const run = { id: "run_2", email: "jane@example.com", status: "running", current_step: "welcome", started_at: "2026-12-20T09:01:00Z", retry_of: "run_1", steps: [] };
+    let calls = mockFetch(() => json(200, run));
+    let res = await cli(["automations", "retry", "aut_1", "run_1"]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(res.stdout, "Retried run_1 as run_2 (running).\n");
+    assert.deepEqual([calls[0].method, calls[0].path, calls[0].body], ["POST", "/v1/automations/aut_1/runs/run_1/retry", undefined]);
+
+    calls = mockFetch(() => json(200, { ...run, id: "run_1", retry_of: undefined }));
+    res = await cli(["automations", "retry", "aut_1", "run_1"]);
+    assert.equal(res.stdout, "Retried run_1: it goes on (running).\n");
+
+    mockFetch(() => json(422, { error: { code: "validation_error", message: "This run was already retried." } }));
+    res = await cli(["automations", "retry", "aut_1", "run_1"]);
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /This run was already retried\./);
+    assert.equal((await cli(["automations", "retry", "aut_1"])).code, 2);
+    assert.match((await cli(["automations"])).stdout, /retry <id> <run-id>/);
   });
 
   it("sends a test of a step with a sample payload", async () => {

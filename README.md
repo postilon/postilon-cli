@@ -48,9 +48,10 @@ postilon broadcasts create --name "December news" -f "Acme <news@acme.com>" -s "
 
 postilon events send --event user.created --email jane@example.com --payload '{"plan":"pro"}'
 postilon automations test-step aut_… welcome --to you@acme.com --payload '{"plan":"pro"}'
+postilon automations retry aut_… run_…
 ```
 
-`--property key=value` is typed as the property is defined (`number`, `boolean` or `string`). A broadcast saved without `--send` or `--at` stays a draft. When a scheduled broadcast goes back to draft unsent, `broadcasts list` and `broadcasts get` show why (`card_required`, `contacts_over_limit` or `marketing_limit_reached`). `automations get` shows a condition's branches as indented Yes and No steps, and `automations runs` the branch each run took. `automations test-step` sends one email step, in any branch, as a `[Test]` email; it needs a live key.
+`--property key=value` is typed as the property is defined (`number`, `boolean` or `string`). A broadcast saved without `--send` or `--at` stays a draft. When a scheduled broadcast goes back to draft unsent, `broadcasts list` and `broadcasts get` show why (`card_required`, `contacts_over_limit` or `marketing_limit_reached`). `automations get` shows a condition's branches as indented Yes and No steps, and describes each step, such as `Wait for payment.succeeded up to 3 days`, `Opt in to Product tips (top_…)`, `Skip repeats for 7 days` or `Delete contact`; `automations runs` shows the branch each run took, what it waited for (`received`, `timed out` or `waiting until …`) and its retries. `automations test-step` sends one email step, in any branch, as a `[Test]` email, and `automations retry` retries a failed or `quota_exceeded` run; both need a live key.
 
 ## Commands
 
@@ -71,7 +72,7 @@ postilon automations test-step aut_… welcome --to you@acme.com --payload '{"pl
 | `segments` | `list`, `create <name>`, `remove <id>`, `contacts <id>` |
 | `topics` | `list`, `create <name> --default <opt_in\|opt_out>`, `remove <id>` |
 | `broadcasts` | `list`, `get`, `create`, `send <id> [--at <time>]`, `test <id> --to <address>`, `cancel`, `recipients` |
-| `automations` | `list`, `get`, `activate`, `pause`, `runs <id>`, `test-step <id> <step-key> --to <address>` |
+| `automations` | `list`, `get`, `activate`, `pause`, `runs <id>`, `retry <id> <run-id>`, `test-step <id> <step-key> --to <address>` |
 | `events` | `send --event <name> --email <address>`, `list` |
 | `api-keys` | `list`, `create <name>`, `revoke <id>`, `remove <id>` |
 | `credits` | Show the credit balance |
