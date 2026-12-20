@@ -73,8 +73,7 @@ export const send: Command = {
     if (!from) throw new UsageError("--from is required.");
     if (!to) throw new UsageError("--to is required.");
 
-    // `@postilon/node` 1.2.0 types have no `stream` yet; the API takes it.
-    const params: SendEmailParams & { stream?: string } = { from, to: to.length === 1 ? to[0]! : to };
+    const params: SendEmailParams = { from, to: to.length === 1 ? to[0]! : to };
     const cc = list(values, "cc");
     const bcc = list(values, "bcc");
     if (cc) params.cc = cc;

@@ -1,23 +1,8 @@
-// `@postilon/node` 1.2.0 has no API-key or credit methods, so these call the API directly.
-import type { Deleted, List } from "@postilon/node";
+import type { CreateApiKeyParams } from "@postilon/node";
 import { int, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Group } from "../context.js";
 import { details, listTable, number, when } from "../format.js";
 import { domainId } from "./domains.js";
-
-interface ApiKey {
-  id: string;
-  name: string;
-  key_prefix: string;
-  scope: "full_access" | "sending_access";
-  environment: "live" | "test";
-  domain_id?: string;
-  status?: "active" | "revoked" | "expired";
-  last_used_at?: string;
-  expires_at?: string;
-  revoked_at?: string;
-  created_at: string;
-}
 
 const list: Command = {
   summary: "List API keys (without their secret)",
@@ -25,7 +10,7 @@ const list: Command = {
   help: pageHelp,
   async run(ctx, { values }) {
     const paging = page(values);
-    const keys = await ctx.request<List<ApiKey>>("GET", "/v1/api-keys", { query: paging });
+    const keys = await ctx.client().apiKeys.list(paging);
     ctx.print(keys, () =>
       listTable(keys, paging.offset ?? 0, "API keys", ["ID", "NAME", "KEY", "SCOPE", "STATUS", "LAST USED"], (k) => [
         k.id,
@@ -60,14 +45,14 @@ const create: Command = {
     if (environment !== undefined && environment !== "live" && environment !== "test") throw new UsageError("--environment takes live or test.");
     if (scope !== undefined && scope !== "full_access" && scope !== "sending_access") throw new UsageError("--scope takes full_access or sending_access.");
     const domain = str(values, "domain");
-    const body = {
+    const body: CreateApiKeyParams = {
       name: name!,
       ...(environment && { environment }),
       ...(scope && { scope }),
       ...(domain && { domain_id: await domainId(ctx, domain) }),
       ...(values["expires-in-days"] !== undefined && { expires_in_days: int(values, "expires-in-days") }),
     };
-    const res = await ctx.request<{ api_key: ApiKey; token: string }>("POST", "/v1/api-keys", { body });
+    const res = await ctx.client().apiKeys.create(body);
     const k = res.api_key;
     ctx.print(res, () =>
       details([
@@ -86,7 +71,7 @@ const revoke: Command = {
   summary: "Revoke an API key at once",
   args: ["<id>"],
   async run(ctx, { positionals: [id] }) {
-    const k = await ctx.request<ApiKey>("POST", `/v1/api-keys/${encodeURIComponent(id!)}/revoke`);
+    const k = await ctx.client().apiKeys.revoke(id!);
     ctx.print(k, () => `Revoked ${k.name} (${k.id}).`);
   },
 };
@@ -95,23 +80,17 @@ const remove: Command = {
   summary: "Delete an API key",
   args: ["<id>"],
   async run(ctx, { positionals: [id] }) {
-    const res = await ctx.request<Deleted>("DELETE", `/v1/api-keys/${encodeURIComponent(id!)}`);
+    const res = await ctx.client().apiKeys.delete(id!);
     ctx.print(res, () => `Deleted ${id}.`);
   },
 };
 
 export const apiKeys: Group = { summary: "Manage API keys (needs a full-access key)", commands: { list, create, revoke, remove } };
 
-interface Credits {
-  credit_balance: number;
-  next_expiry: { at: string; credits: number } | null;
-  live_sent_24h: number;
-}
-
 export const credits: Command = {
   summary: "Show the credit balance",
   async run(ctx) {
-    const c = await ctx.request<Credits>("GET", "/v1/credits");
+    const c = await ctx.client().credits.get();
     ctx.print(c, () =>
       details([
         ["Balance", `${number(c.credit_balance)} credits`],

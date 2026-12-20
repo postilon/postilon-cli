@@ -1,4 +1,4 @@
-import { Postilon, PostilonError } from "@postilon/node";
+import { Postilon } from "@postilon/node";
 import { configPath, readConfig } from "./config.js";
 
 export const DEFAULT_API_URL = "https://api.postilon.com";
@@ -90,30 +90,5 @@ export class Context {
 
   client(): Postilon {
     return new Postilon(this.requireKey(), { baseUrl: this.apiUrl() });
-  }
-
-  /** For the endpoints `@postilon/node` does not cover yet (API keys, credits, streams). */
-  async request<T>(method: string, path: string, { query, body }: { query?: Record<string, string | number | undefined>; body?: unknown } = {}): Promise<T> {
-    const url = new URL(this.apiUrl() + path);
-    for (const [name, value] of Object.entries(query ?? {})) {
-      if (value !== undefined) url.searchParams.set(name, String(value));
-    }
-    const headers: Record<string, string> = { Authorization: `Bearer ${this.requireKey()}`, Accept: "application/json" };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    const res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-    const text = await res.text();
-    if (!res.ok) {
-      let code = "http_error";
-      let message = `HTTP ${res.status}`;
-      try {
-        const err = (JSON.parse(text) as { error?: { code?: unknown; message?: unknown } }).error;
-        if (typeof err?.code === "string") code = err.code;
-        if (typeof err?.message === "string" && err.message) message = err.message;
-      } catch {
-        // Not JSON: keep the generic code and message.
-      }
-      throw new PostilonError(res.status, code, message);
-    }
-    return JSON.parse(text) as T;
   }
 }
