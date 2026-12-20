@@ -255,6 +255,12 @@ describe("emails", () => {
     assert.equal(calls[1].path, "/v1/emails/msg_1/cancel");
   });
 
+  it("passes a natural-language time through", async () => {
+    const calls = mockFetch((c) => json(200, { id: "msg_1", status: "scheduled", scheduled_at: "2026-11-02T10:00:00Z" }));
+    assert.equal((await cli(["emails", "reschedule", "msg_1", "in 2 hours"])).code, 0);
+    assert.deepEqual(calls[0].body, { scheduled_at: "in 2 hours" });
+  });
+
   it("reschedules a scheduled email", async () => {
     const calls = mockFetch((c) => json(200, { id: "msg_1", status: "scheduled", scheduled_at: c.body.scheduled_at }));
     const res = await cli(["emails", "reschedule", "msg_1", "2026-11-02T09:00:00Z"]);
@@ -307,6 +313,31 @@ describe("templates", () => {
     assert.equal((await cli(["templates", "publish", "tmpl_1"])).stdout, "Published tmpl_1.\n");
     assert.equal((await cli(["templates", "duplicate", "tmpl_1"])).stdout, "Duplicated tmpl_1 as tmpl_2 (Order shipped (copy)).\n");
     assert.deepEqual(calls.map((c) => [c.method, c.path]), [["POST", "/v1/templates/tmpl_1/publish"], ["POST", "/v1/templates/tmpl_1/duplicate"]]);
+  });
+
+  it("declares variables on create and update", async () => {
+    const calls = mockFetch(() => json(200, template));
+    const created = await cli(["templates", "create", "Order shipped", "--variable", "name=there", "--variable", "total:number=19.90", "--variable", "order_id", "--variable", "note:string="]);
+    assert.equal(created.code, 0, created.stderr);
+    assert.deepEqual(calls[0].body, {
+      name: "Order shipped",
+      variables: [
+        { key: "name", type: "string", fallback_value: "there" },
+        { key: "total", type: "number", fallback_value: 19.9 },
+        { key: "order_id", type: "string", fallback_value: null },
+        { key: "note", type: "string", fallback_value: "" },
+      ],
+    });
+    assert.equal((await cli(["templates", "update", "tmpl_1", "--variable", "count:number"])).code, 0);
+    assert.deepEqual(calls[1].body, { variables: [{ key: "count", type: "number", fallback_value: null }] });
+    assert.equal((await cli(["templates", "update", "tmpl_1", "--no-variables"])).code, 0);
+    assert.deepEqual([calls[2].method, calls[2].path, calls[2].body], ["PATCH", "/v1/templates/tmpl_1", { variables: [] }]);
+
+    for (const bad of [["--variable", "total:date"], ["--variable", "total:number=abc"], ["--variable", "=x"], ["--variable", "a:number:x"], ["--variable", "a", "--no-variables"]]) {
+      const res = await cli(["templates", "update", "tmpl_1", ...bad]);
+      assert.equal(res.code, 2, `${bad.join(" ")}: ${res.stderr}`);
+    }
+    assert.equal(calls.length, 3);
   });
 });
 

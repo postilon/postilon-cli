@@ -9,6 +9,7 @@ const contentOptions: Command["options"] = {
   "html-file": { type: "string" },
   text: { type: "string" },
   "text-file": { type: "string" },
+  variable: { type: "string", multiple: true },
 };
 
 const contentHelp: [string, string][] = [
@@ -17,7 +18,28 @@ const contentHelp: [string, string][] = [
   ["--html-file <path>", "HTML body from a file (- for standard input)"],
   ["--text <text>", "Plain-text body"],
   ["--text-file <path>", "Plain-text body from a file (- for standard input)"],
+  ["--variable <key[:type][=fallback]>", "Declare a variable, string (default) or number; repeat for more"],
 ];
+
+/** `--variable name=there`, `--variable total:number=0`, `--variable code`: the declared variables. */
+function variables(values: Values): CreateTemplateParams["variables"] {
+  const v = values.variable;
+  if (!Array.isArray(v)) return undefined;
+  return v.map((item) => {
+    const text = String(item);
+    const eq = text.indexOf("=");
+    const spec = eq < 0 ? text : text.slice(0, eq);
+    const [key = "", type = "string", ...rest] = spec.split(":").map((s) => s.trim());
+    if (!key || rest.length || (type !== "string" && type !== "number")) {
+      throw new UsageError(`--variable takes key, key:type or key:type=fallback with type string or number, not "${text}".`);
+    }
+    if (eq < 0) return { key, type, fallback_value: null };
+    const fallback = text.slice(eq + 1);
+    if (type === "string") return { key, type, fallback_value: fallback };
+    if (!/^-?\d+(\.\d+)?$/.test(fallback.trim())) throw new UsageError(`The fallback of the number variable ${key} must be a number, not "${fallback}".`);
+    return { key, type, fallback_value: Number(fallback) };
+  });
+}
 
 async function templateParams(ctx: Context, values: Values): Promise<Partial<CreateTemplateParams>> {
   const params: Partial<CreateTemplateParams> = {};
@@ -27,6 +49,8 @@ async function templateParams(ctx: Context, values: Values): Promise<Partial<Cre
   if (subject !== undefined) params.subject_template = subject;
   if (html !== undefined) params.html_template = html;
   if (text !== undefined) params.text_template = text;
+  const vars = variables(values);
+  if (vars) params.variables = vars;
   return params;
 }
 
@@ -97,7 +121,7 @@ const create: Command = {
   notes: `The template is a draft: publish it with \`postilon templates publish <id>\` before sending with it.
 
 Example:
-  postilon templates create "Welcome" -s "Welcome, {{ name }}" --html-file welcome.html`,
+  postilon templates create "Welcome" -s "Welcome, {{ name }}" --html-file welcome.html --variable name=there`,
   async run(ctx, { values, positionals: [name] }) {
     const t = await ctx.client().templates.create({ name: name!, ...(await templateParams(ctx, values)) });
     ctx.print(t, () => templateDetails(t));
@@ -107,13 +131,18 @@ Example:
 const update: Command = {
   summary: "Change a template's draft",
   args: ["<id>"],
-  options: { ...contentOptions, name: { type: "string" } },
-  help: [["--name <name>", "New name"], ...contentHelp],
+  options: { ...contentOptions, name: { type: "string" }, "no-variables": { type: "boolean" } },
+  help: [["--name <name>", "New name"], ...contentHelp, ["--no-variables", "Declare no variables"]],
+  notes: "--variable replaces the declared variables with the ones given.",
   async run(ctx, { values, positionals: [id] }) {
     const params = await templateParams(ctx, values);
     const name = str(values, "name");
     if (name !== undefined) params.name = name;
-    if (Object.keys(params).length === 0) throw new UsageError("Pass at least one of --name, --subject, --html, --text.");
+    if (values["no-variables"]) {
+      if (params.variables) throw new UsageError("Use --variable or --no-variables, not both.");
+      params.variables = [];
+    }
+    if (Object.keys(params).length === 0) throw new UsageError("Pass at least one of --name, --subject, --html, --text, --variable, --no-variables.");
     const t = await ctx.client().templates.update(id!, params);
     ctx.print(t, () => templateDetails(t));
   },

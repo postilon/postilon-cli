@@ -61,7 +61,7 @@ export const send: Command = {
     ["--tag <name=value>", "Tag; repeat for more"],
     ['--header <"Name: value">', "Extra header; repeat for more"],
     ["--attach <path>", "Attach a file; repeat for more"],
-    ["--schedule <time>", "Send later, at an RFC 3339 time such as 2026-11-01T09:00:00Z"],
+    ["--schedule <time>", 'Send later: an RFC 3339 time such as 2026-11-01T09:00:00Z, or "in 1 hour"'],
     ["--stream <name>", "Send in this stream (default: the key's stream, else transactional)"],
     ["--idempotency-key <key>", "Send at most once for this key"],
   ],

@@ -110,7 +110,7 @@ const create: Command = {
     ["--text <text>", "Plain-text body"],
     ["--text-file <path>", "Plain-text body from a file (- for standard input)"],
     ["--send", "Send it now instead of saving a draft"],
-    ["--at <time>", "Send it at an RFC 3339 time up to 30 days ahead, such as 2026-12-24T09:00:00Z"],
+    ["--at <time>", 'Send it at an RFC 3339 time up to 30 days ahead, such as 2026-12-24T09:00:00Z, or "in 1 hour"'],
   ],
   notes: `Without --send or --at, the broadcast is saved as a draft. Example:
   postilon broadcasts create --name "December news" -f "Acme <news@acme.com>" -s "What's new" \\
@@ -146,7 +146,7 @@ const send: Command = {
   summary: "Send a draft broadcast now or later",
   args: ["<id>"],
   options: { at: { type: "string" } },
-  help: [["--at <time>", "Send at an RFC 3339 time up to 30 days ahead, such as 2026-12-24T09:00:00Z"]],
+  help: [["--at <time>", 'Send at an RFC 3339 time up to 30 days ahead, such as 2026-12-24T09:00:00Z, or "in 1 hour"']],
   async run(ctx, { values, positionals: [id] }) {
     const at = str(values, "at");
     const b = await ctx.client().broadcasts.send(id!, at !== undefined ? { scheduled_at: at } : {});

@@ -77,7 +77,7 @@ const get: Command = {
 const reschedule: Command = {
   summary: "Move a scheduled email to another time",
   args: ["<id>", "<time>"],
-  notes: `<time> is an RFC 3339 time in the future, such as 2026-11-02T09:00:00Z. Only an email that is still scheduled can be moved.`,
+  notes: `<time> is in the future: an RFC 3339 time such as 2026-11-02T09:00:00Z, or a phrase such as "in 2 hours". Only an email that is still scheduled can be moved.`,
   async run(ctx, { positionals: [id, at] }) {
     const e = await ctx.client().emails.update(id!, { scheduled_at: at! });
     ctx.print(e, () => `Rescheduled ${e.id} for ${when(e.scheduled_at)} UTC.`);
