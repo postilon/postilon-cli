@@ -340,6 +340,16 @@ describe("templates", () => {
     }
     assert.equal(calls.length, 3);
   });
+
+  it("sets and removes an alias", async () => {
+    const calls = mockFetch(() => json(200, { ...template, alias: "order-shipped" }));
+    const created = await cli(["templates", "create", "Order shipped", "--alias", "order-shipped"]);
+    assert.equal(created.code, 0, created.stderr);
+    assert.deepEqual(calls[0].body, { name: "Order shipped", alias: "order-shipped" });
+    assert.match(created.stdout, /Alias +order-shipped/);
+    assert.equal((await cli(["templates", "update", "order-shipped", "--alias", ""])).code, 0);
+    assert.deepEqual([calls[1].method, calls[1].path, calls[1].body], ["PATCH", "/v1/templates/order-shipped", { alias: "" }]);
+  });
 });
 
 describe("domains", () => {
@@ -364,6 +374,14 @@ describe("domains", () => {
     assert.equal(calls[1].query.offset, "1");
     assert.match(res.stdout, /acme\.com is not verified yet/);
     assert.match(res.stdout, /TXT +postilon\._domainkey\.acme\.com +pending +v=DKIM1/);
+  });
+
+  it("adds a domain with a return path", async () => {
+    const calls = mockFetch(() => json(200, domain));
+    assert.equal((await cli(["domains", "add", "acme.com", "--return-path", "send"])).code, 0);
+    assert.deepEqual([calls[0].method, calls[0].path, calls[0].body], ["POST", "/v1/domains", { domain_name: "acme.com", custom_return_path: "send" }]);
+    assert.equal((await cli(["domains", "add", "acme.com"])).code, 0);
+    assert.deepEqual(calls[1].body, { domain_name: "acme.com" });
   });
 
   it("says when no domain has that name", async () => {

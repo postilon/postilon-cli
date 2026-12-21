@@ -37,7 +37,7 @@ postilon send -f hello@acme.com -t jane@example.com --template tmpl_welcome --va
 
 `send` also takes `--cc`, `--bcc`, `--reply-to`, `--header "Name: value"`, `--schedule <RFC 3339 time>`, `--stream <name>` and `--idempotency-key`. Repeat `--to`, `--reply-to`, `--var`, `--tag` and `--attach` to give more than one, or list recipients with commas. `postilon emails reschedule <id> <time>` moves a scheduled email to another time.
 
-Emails are sent with a template's published version: `templates update` changes the draft, and `templates publish <id>` makes it the one that is sent. `templates list` and `templates get` show whether a template is a `draft`, `published` or has unpublished changes, and its variables with their type and fallback. `templates duplicate <id>` copies a template into a new draft.
+Emails are sent with a template's published version: `templates update` changes the draft, and `templates publish <id>` makes it the one that is sent. `templates list` and `templates get` show whether a template is a `draft`, `published` or has unpublished changes, and its variables with their type and fallback. `templates duplicate <id>` copies a template into a new draft. `templates create` and `update` take `--alias reset-password`, and the alias works wherever a template ID does, `send --template` included. `domains add <name> --return-path send` chooses the return path's subdomain (default `bounces`).
 
 ## Audience, broadcasts and automations
 

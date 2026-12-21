@@ -1,4 +1,4 @@
-import type { DnsRecord, Domain, TrackingDomain, UpdateDomainParams } from "@postilon/node";
+import type { CreateDomainParams, DnsRecord, Domain, TrackingDomain, UpdateDomainParams } from "@postilon/node";
 import { find, onOff, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Context, type Group } from "../context.js";
 import { details, listTable, table, when } from "../format.js";
@@ -70,8 +70,14 @@ const get: Command = {
 const add: Command = {
   summary: "Add a domain to send from",
   args: ["<name>"],
-  async run(ctx, { positionals: [name] }) {
-    const d = await ctx.client().domains.create({ domain_name: name! });
+  options: { "return-path": { type: "string" } },
+  help: [["--return-path <subdomain>", "Subdomain of the return path, such as send (default bounces); fixed once added"]],
+  async run(ctx, { values, positionals: [name] }) {
+    // custom_return_path is newer than the @postilon/node this depends on.
+    const params: CreateDomainParams & { custom_return_path?: string } = { domain_name: name! };
+    const returnPath = str(values, "return-path");
+    if (returnPath) params.custom_return_path = returnPath;
+    const d = await ctx.client().domains.create(params);
     ctx.print(d, () => `${domainDetails(d)}\n\nAdd these records at your DNS provider, then run: postilon domains verify ${d.domain_name}`);
   },
 };

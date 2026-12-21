@@ -56,7 +56,7 @@ export const send: Command = {
     ["--html <html>", "HTML body"],
     ["--html-file <path>", "HTML body from a file (- for standard input)"],
     ["--reply-to <address>", "Reply-To address; repeat for more"],
-    ["--template <id>", "Template to render (tmpl_…)"],
+    ["--template <id>", "Template to render: its ID (tmpl_…) or alias"],
     ["--var <name=value>", "Template variable; repeat for more"],
     ["--tag <name=value>", "Tag; repeat for more"],
     ['--header <"Name: value">', "Extra header; repeat for more"],

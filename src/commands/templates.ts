@@ -4,6 +4,7 @@ import { UsageError, type Command, type Context, type Group, type Values } from 
 import { details, listTable, truncate, when } from "../format.js";
 
 const contentOptions: Command["options"] = {
+  alias: { type: "string" },
   subject: { type: "string", short: "s" },
   html: { type: "string" },
   "html-file": { type: "string" },
@@ -13,6 +14,7 @@ const contentOptions: Command["options"] = {
 };
 
 const contentHelp: [string, string][] = [
+  ["--alias <alias>", "Alias to send with instead of the ID, such as reset-password (\"\" removes it)"],
   ["-s, --subject <text>", "Subject; may use {{ variables }}"],
   ["--html <html>", "HTML body"],
   ["--html-file <path>", "HTML body from a file (- for standard input)"],
@@ -41,8 +43,13 @@ function variables(values: Values): CreateTemplateParams["variables"] {
   });
 }
 
-async function templateParams(ctx: Context, values: Values): Promise<Partial<CreateTemplateParams>> {
-  const params: Partial<CreateTemplateParams> = {};
+/** The API's template fields; `alias` is newer than the @postilon/node this depends on. */
+type TemplateFields = Partial<CreateTemplateParams> & { alias?: string };
+
+async function templateParams(ctx: Context, values: Values): Promise<TemplateFields> {
+  const params: TemplateFields = {};
+  const alias = str(values, "alias");
+  if (alias !== undefined) params.alias = alias;
   const subject = str(values, "subject");
   const html = await content(ctx, values, "html");
   const text = await content(ctx, values, "text");
@@ -69,10 +76,11 @@ function variableList(vars: TemplateVariable[] | undefined): string | undefined 
     .join(", ");
 }
 
-function templateDetails(t: Template): string {
+function templateDetails(t: Template & { alias?: string | null }): string {
   let text = details([
     ["ID", t.id],
     ["Name", t.name],
+    ["Alias", t.alias],
     ["Status", templateStatus(t)],
     ["Published", when(t.published_at)],
     ["Subject", t.subject_template],
@@ -142,7 +150,7 @@ const update: Command = {
       if (params.variables) throw new UsageError("Use --variable or --no-variables, not both.");
       params.variables = [];
     }
-    if (Object.keys(params).length === 0) throw new UsageError("Pass at least one of --name, --subject, --html, --text, --variable, --no-variables.");
+    if (Object.keys(params).length === 0) throw new UsageError("Pass at least one of --name, --alias, --subject, --html, --text, --variable, --no-variables.");
     const t = await ctx.client().templates.update(id!, params);
     ctx.print(t, () => templateDetails(t));
   },
