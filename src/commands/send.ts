@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { basename, extname, resolve } from "node:path";
 import type { SendEmailParams } from "@postilon/node";
-import { content, list, pairs, str } from "../args.js";
+import { content, jsonPairs, list, pairs, str } from "../args.js";
 import { UsageError, type Command } from "../context.js";
 import { when } from "../format.js";
 
@@ -38,6 +38,7 @@ export const send: Command = {
     "reply-to": { type: "string", multiple: true },
     template: { type: "string" },
     var: { type: "string", multiple: true },
+    "var-json": { type: "string", multiple: true },
     tag: { type: "string", multiple: true },
     header: { type: "string", multiple: true },
     attach: { type: "string", multiple: true },
@@ -58,6 +59,7 @@ export const send: Command = {
     ["--reply-to <address>", "Reply-To address; repeat for more"],
     ["--template <id>", "Template to render: its ID (tmpl_…) or alias"],
     ["--var <name=value>", "Template variable; repeat for more"],
+    ["--var-json <name=json>", "Template variable as JSON, such as a list for {{#each}}; repeat for more"],
     ["--tag <name=value>", "Tag; repeat for more"],
     ['--header <"Name: value">', "Extra header; repeat for more"],
     ["--attach <path>", "Attach a file; repeat for more"],
@@ -89,8 +91,9 @@ export const send: Command = {
     if (Array.isArray(replyTo) && replyTo.length) params.reply_to = replyTo.join(", ");
     const template = str(values, "template");
     if (template) params.template_id = template;
-    const vars = pairs(values, "var", "=");
-    if (vars.length) params.variables = Object.fromEntries(vars);
+    const vars: [string, unknown][] = [...pairs(values, "var", "="), ...jsonPairs(values, "var-json")];
+    // The @postilon/node this depends on types variables as strings and numbers.
+    if (vars.length) params.variables = Object.fromEntries(vars) as SendEmailParams["variables"];
     const tags = pairs(values, "tag", "=");
     if (tags.length) params.tags = tags.map(([name, value]) => ({ name, value }));
     const headers = pairs(values, "header", ":");

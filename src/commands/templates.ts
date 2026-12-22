@@ -2,6 +2,7 @@ import type { CreateTemplateParams, Template, TemplateVariable } from "@postilon
 import { content, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Context, type Group, type Values } from "../context.js";
 import { details, listTable, truncate, when } from "../format.js";
+import { pull, push } from "./template-files.js";
 
 const contentOptions: Command["options"] = {
   alias: { type: "string" },
@@ -20,7 +21,7 @@ const contentHelp: [string, string][] = [
   ["--html-file <path>", "HTML body from a file (- for standard input)"],
   ["--text <text>", "Plain-text body"],
   ["--text-file <path>", "Plain-text body from a file (- for standard input)"],
-  ["--variable <key[:type][=fallback]>", "Declare a variable, string (default) or number; repeat for more"],
+  ["--variable <key[:type][=fallback]>", "Declare a variable, string (default), number or list; repeat for more"],
 ];
 
 /** `--variable name=there`, `--variable total:number=0`, `--variable code`: the declared variables. */
@@ -32,14 +33,15 @@ function variables(values: Values): CreateTemplateParams["variables"] {
     const eq = text.indexOf("=");
     const spec = eq < 0 ? text : text.slice(0, eq);
     const [key = "", type = "string", ...rest] = spec.split(":").map((s) => s.trim());
-    if (!key || rest.length || (type !== "string" && type !== "number")) {
-      throw new UsageError(`--variable takes key, key:type or key:type=fallback with type string or number, not "${text}".`);
+    if (!key || rest.length || (type !== "string" && type !== "number" && type !== "list") || (type === "list" && eq >= 0)) {
+      throw new UsageError(`--variable takes key, key:type or key:type=fallback with type string or number, or key:list, not "${text}".`);
     }
-    if (eq < 0) return { key, type, fallback_value: null };
+    // The @postilon/node this depends on has no list type yet.
+    if (eq < 0) return { key, type: type as TemplateVariable["type"], fallback_value: null };
     const fallback = text.slice(eq + 1);
     if (type === "string") return { key, type, fallback_value: fallback };
     if (!/^-?\d+(\.\d+)?$/.test(fallback.trim())) throw new UsageError(`The fallback of the number variable ${key} must be a number, not "${fallback}".`);
-    return { key, type, fallback_value: Number(fallback) };
+    return { key, type: "number", fallback_value: Number(fallback) };
   });
 }
 
@@ -70,7 +72,7 @@ function templateStatus(t: Template): string {
 function variableList(vars: TemplateVariable[] | undefined): string | undefined {
   return vars
     ?.map((v) => {
-      const notes = [v.type === "number" ? "number" : "", v.fallback_value != null ? `fallback ${JSON.stringify(v.fallback_value)}` : ""].filter(Boolean);
+      const notes = [v.type === "string" ? "" : v.type, v.fallback_value != null ? `fallback ${JSON.stringify(v.fallback_value)}` : ""].filter(Boolean);
       return notes.length ? `${v.key} (${notes.join(", ")})` : v.key;
     })
     .join(", ");
@@ -186,5 +188,5 @@ const remove: Command = {
 
 export const templates: Group = {
   summary: "Manage and publish email templates",
-  commands: { list, get, create, update, publish, duplicate, remove },
+  commands: { list, get, create, update, publish, duplicate, remove, pull, push },
 };

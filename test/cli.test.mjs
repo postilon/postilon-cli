@@ -1,6 +1,6 @@
 // Runs the built CLI (dist) with a fake terminal, a fake fetch and a temporary config folder.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -169,6 +169,7 @@ describe("send", () => {
       "--reply-to", "support@acme.com",
       "--reply-to", "Ops <ops@acme.com>",
       "--var", "name=Jane",
+      "--var-json", 'items=[{"name":"Shirt","qty":2}]',
       "--tag", "category=receipt",
       "--header", "X-Entity-Ref-ID: order-123",
       "--attach", "invoice.pdf",
@@ -189,7 +190,7 @@ describe("send", () => {
       text: "Hi",
       html: "<p>Hi {{ name }}</p>",
       reply_to: "support@acme.com, Ops <ops@acme.com>",
-      variables: { name: "Jane" },
+      variables: { name: "Jane", items: [{ name: "Shirt", qty: 2 }] },
       tags: [{ name: "category", value: "receipt" }],
       headers: { "X-Entity-Ref-ID": "order-123" },
       attachments: [{ filename: "invoice.pdf", content_type: "application/pdf", content: Buffer.from("%PDF-1").toString("base64") }],
@@ -214,6 +215,7 @@ describe("send", () => {
     mockFetch();
     assert.equal((await cli(["send", "-f", "a@acme.com", "-t", "b@example.com", "--html", "x", "--html-file", "y"])).code, 2);
     assert.equal((await cli(["send", "-f", "a@acme.com", "-t", "b@example.com", "--var", "novalue"])).code, 2);
+    assert.equal((await cli(["send", "-f", "a@acme.com", "-t", "b@example.com", "--var-json", "items=[1"])).code, 2);
   });
 });
 
@@ -329,12 +331,12 @@ describe("templates", () => {
         { key: "note", type: "string", fallback_value: "" },
       ],
     });
-    assert.equal((await cli(["templates", "update", "tmpl_1", "--variable", "count:number"])).code, 0);
-    assert.deepEqual(calls[1].body, { variables: [{ key: "count", type: "number", fallback_value: null }] });
+    assert.equal((await cli(["templates", "update", "tmpl_1", "--variable", "count:number", "--variable", "items:list"])).code, 0);
+    assert.deepEqual(calls[1].body, { variables: [{ key: "count", type: "number", fallback_value: null }, { key: "items", type: "list", fallback_value: null }] });
     assert.equal((await cli(["templates", "update", "tmpl_1", "--no-variables"])).code, 0);
     assert.deepEqual([calls[2].method, calls[2].path, calls[2].body], ["PATCH", "/v1/templates/tmpl_1", { variables: [] }]);
 
-    for (const bad of [["--variable", "total:date"], ["--variable", "total:number=abc"], ["--variable", "=x"], ["--variable", "a:number:x"], ["--variable", "a", "--no-variables"]]) {
+    for (const bad of [["--variable", "total:date"], ["--variable", "total:number=abc"], ["--variable", "=x"], ["--variable", "a:number:x"], ["--variable", "a:list=x"], ["--variable", "a", "--no-variables"]]) {
       const res = await cli(["templates", "update", "tmpl_1", ...bad]);
       assert.equal(res.code, 2, `${bad.join(" ")}: ${res.stderr}`);
     }
@@ -349,6 +351,117 @@ describe("templates", () => {
     assert.match(created.stdout, /Alias +order-shipped/);
     assert.equal((await cli(["templates", "update", "order-shipped", "--alias", ""])).code, 0);
     assert.deepEqual([calls[1].method, calls[1].path, calls[1].body], ["PATCH", "/v1/templates/order-shipped", { alias: "" }]);
+  });
+});
+
+describe("template files", () => {
+  const base = {
+    type: "template", alias: null, layout_id: null, design: null, translations: [], variables: [], subject_template: "",
+    html_template: "", text_template: "", status: "published", published_at: "2026-12-20T09:00:00Z", has_unpublished_versions: false,
+  };
+  const brand = { ...base, id: "tmpl_1", type: "layout", alias: "brand", name: "Brand", html_template: "<b>{{ @content }}</b>" };
+  const welcome = {
+    ...base, id: "tmpl_2", alias: "welcome", name: "Welcome", layout_id: "tmpl_1", subject_template: "Hi {{ name }}",
+    html_template: "<p>Hi</p>", text_template: "Hi", design: { version: 1, blocks: [] },
+    variables: [{ key: "name", type: "string", fallback_value: "there" }],
+    translations: [{ language: "id", subject_template: "Halo", html_template: "<p>Halo</p>", text_template: "", design: { version: 1, blocks: [1] } }],
+  };
+  const unnamed = { ...base, id: "tmpl_3", name: "No alias", html_template: "x" };
+
+  /** An API with these templates: creates add one, and changes answer with the template changed. */
+  function api(...templates) {
+    const calls = mockFetch((c) => {
+      if (c.method === "GET") return json(200, page(templates));
+      if (c.method === "POST" && c.path === "/v1/templates") return json(201, { ...base, id: "tmpl_new", status: "draft", published_at: null, ...c.body });
+      const t = templates.find((t) => c.path.includes(t.id));
+      return json(200, { ...base, ...t, ...c.body });
+    });
+    return () => calls.filter((c) => c.method !== "GET").map((c) => [c.method, c.path, c.body]);
+  }
+  const read = (path) => readFileSync(join(dir, "templates", path), "utf8");
+  const write = (path, text) => {
+    mkdirSync(join(dir, "templates", path, ".."), { recursive: true });
+    writeFileSync(join(dir, "templates", path), text);
+  };
+
+  it("saves templates as files, which then change nothing", async () => {
+    const writes = api(welcome, brand, unnamed);
+    const pulled = await cli(["templates", "pull"]);
+    assert.equal(pulled.code, 0, pulled.stderr);
+    assert.match(pulled.stdout, /^welcome\nbrand\ntmpl_3\n3 saved in /);
+    assert.deepEqual(JSON.parse(read("welcome/template.json")), {
+      name: "Welcome", type: "template", layout_id: "brand", subject_template: "Hi {{ name }}", variables: welcome.variables,
+      translations: { id: { subject_template: "Halo" } },
+    });
+    assert.deepEqual([read("welcome/content.html"), read("welcome/content.txt"), read("welcome/content.id.html")], ["<p>Hi</p>", "Hi", "<p>Halo</p>"]);
+    assert.equal(existsSync(join(dir, "templates/welcome/content.id.txt")), false);
+
+    const pushed = await cli(["templates", "push", "--publish"]);
+    assert.equal(pushed.stdout, "brand: unchanged\ntmpl_3: unchanged\nwelcome: unchanged\n", pushed.stderr);
+    assert.deepEqual(writes(), []);
+  });
+
+  it("sends only what differs, and keeps the visual editor's blocks of HTML that is the same", async () => {
+    const writes = api(welcome, brand);
+    await cli(["templates", "pull"]);
+    write("welcome/content.txt", "Hello");
+    write("welcome/content.id.txt", "Halo");
+    const meta = JSON.parse(read("welcome/template.json"));
+    write("welcome/template.json", JSON.stringify({ ...meta, layout_id: null, variables: ["name"] }));
+
+    const dry = await cli(["templates", "push", "--dry-run", "--publish"]);
+    assert.equal(dry.stdout, "brand: unchanged\nwelcome: would be updated and published (text, layout, variables, translations)\n", dry.stderr);
+    assert.deepEqual(writes(), []);
+
+    const pushed = await cli(["templates", "push"]);
+    assert.equal(pushed.stdout, "brand: unchanged\nwelcome: updated (text, layout, variables, translations)\nEmails use the drafts once they are published: add --publish.\n");
+    assert.deepEqual(writes(), [["PATCH", "/v1/templates/tmpl_2", {
+      text_template: "Hello", layout_id: null, variables: ["name"],
+      translations: [{ language: "id", subject_template: "Halo", html_template: "<p>Halo</p>", text_template: "Halo", design: { version: 1, blocks: [1] } }],
+    }]]);
+
+    write("welcome/content.html", "<p>New</p>");
+    assert.match((await cli(["templates", "push"])).stdout, /New HTML turns this visual template into an HTML one/);
+  });
+
+  it("creates templates that are new, layouts first, and publishes them", async () => {
+    const writes = api();
+    write("a-receipt/content.html", "<p>Thanks</p>");
+    write("a-receipt/template.json", JSON.stringify({ subject_template: "Receipt", layout_id: "shell" }));
+    write("shell/content.html", "<b>{{ @content }}</b>");
+    write("shell/template.json", JSON.stringify({ name: "Shell", type: "layout" }));
+    write("components/button.html", "<a>");
+    const res = await cli(["templates", "push", "--publish", "--json"]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout).map((r) => [r.template, r.action, r.published]), [["shell", "created", true], ["a-receipt", "created", true]]);
+    assert.deepEqual(writes(), [
+      ["POST", "/v1/templates", { name: "Shell", type: "layout", html_template: "<b>{{ @content }}</b>", alias: "shell" }],
+      ["POST", "/v1/templates/tmpl_new/publish", undefined],
+      ["POST", "/v1/templates", { name: "a-receipt", subject_template: "Receipt", html_template: "<p>Thanks</p>", layout_id: "shell", alias: "a-receipt" }],
+      ["POST", "/v1/templates/tmpl_new/publish", undefined],
+    ]);
+  });
+
+  it("publishes a draft that is waiting, and says which template an error is about", async () => {
+    let writes = api({ ...brand, has_unpublished_versions: true });
+    await cli(["templates", "pull"]);
+    assert.equal((await cli(["templates", "push", "--publish"])).stdout, "brand: published\n");
+    assert.deepEqual(writes(), [["POST", "/v1/templates/tmpl_1/publish", undefined]]);
+
+    mockFetch((c) => (c.method === "GET" ? json(200, page([])) : json(400, { error: { code: "validation_error", message: "No." } })));
+    const failed = await cli(["templates", "push"]);
+    assert.deepEqual([failed.code, failed.stderr], [1, "Error: brand: No. (validation_error, HTTP 400)\n"]);
+
+    writes = api();
+    for (const [text, error] of [["{", /brand\/template.json is not valid JSON/], ['{"subject":"x"}', /unknown field "subject"/]]) {
+      write("brand/template.json", text);
+      assert.match((await cli(["templates", "push"])).stderr, error);
+    }
+    write("brand/template.json", "{}");
+    write("tmpl_gone/content.html", "x");
+    assert.match((await cli(["templates", "push"])).stderr, /tmpl_gone: there is no template with this ID/);
+    assert.match((await cli(["templates", "push", "--dir", "nowhere"])).stderr, /No templates in /);
+    assert.deepEqual(writes(), []);
   });
 });
 
@@ -623,6 +736,15 @@ describe("contacts, segments and topics", () => {
     assert.equal(await form.get("file").text(), "email,first_name\njane@example.com,Jane\n");
     assert.match(res.stdout, /Created +1/);
     assert.equal((await cli(["contacts", "import", "customers.csv", "--on-conflict", "replace"])).code, 2);
+  });
+
+  it("creates a dynamic segment", async () => {
+    const calls = mockFetch(() => json(201, { id: "seg_1", name: "Pro", contact_count: 3 }));
+    const conditions = { type: "rule", field: "contact.properties.plan", operator: "eq", value: "pro" };
+    const res = await cli(["segments", "create", "Pro", "--conditions", JSON.stringify(conditions)]);
+    assert.equal(res.stdout, "Created the segment Pro (seg_1).\n");
+    assert.deepEqual(calls[0].body, { name: "Pro", conditions });
+    assert.equal((await cli(["segments", "create", "Pro", "--conditions", "plan=pro"])).code, 2);
   });
 
   it("lists a segment's contacts and creates topics", async () => {

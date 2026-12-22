@@ -1,4 +1,4 @@
-import { page, pageHelp, pageOptions, str } from "../args.js";
+import { jsonObject, page, pageHelp, pageOptions, str } from "../args.js";
 import type { Command, Group } from "../context.js";
 import { listTable, number, when } from "../format.js";
 
@@ -15,8 +15,12 @@ const list: Command = {
 const create: Command = {
   summary: "Create a segment",
   args: ["<name>"],
-  async run(ctx, { positionals: [name] }) {
-    const s = await ctx.client().segments.create({ name: name! });
+  options: { conditions: { type: "string" } },
+  help: [["--conditions <json>", "Make it dynamic: it holds the contacts that meet these conditions"]],
+  async run(ctx, { values, positionals: [name] }) {
+    // The published SDK's types do not have conditions yet.
+    const params = { name: name!, conditions: jsonObject(values, "conditions") } as { name: string };
+    const s = await ctx.client().segments.create(params);
     ctx.print(s, () => `Created the segment ${s.name} (${s.id}).`);
   },
 };

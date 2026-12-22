@@ -35,6 +35,17 @@ export function pairs(values: Values, name: string, separator: string): [string,
   });
 }
 
+/** `--var-json 'items=[{"name":"Shirt"}]'`: names and JSON values. */
+export function jsonPairs(values: Values, name: string): [string, unknown][] {
+  return pairs(values, name, "=").map(([key, value]) => {
+    try {
+      return [key, JSON.parse(value)];
+    } catch {
+      throw new UsageError(`--${name} takes name=json, not "${key}=${value}".`);
+    }
+  });
+}
+
 /** `--payload '{"plan":"pro"}'`: a JSON object. */
 export function jsonObject(values: Values, name: string): Record<string, unknown> | undefined {
   const raw = str(values, name);

@@ -35,9 +35,19 @@ postilon send -f billing@acme.com -t jane@example.com -s "Receipt" \
 postilon send -f hello@acme.com -t jane@example.com --template tmpl_welcome --var name=Jane
 ```
 
-`send` also takes `--cc`, `--bcc`, `--reply-to`, `--header "Name: value"`, `--schedule <RFC 3339 time>`, `--stream <name>` and `--idempotency-key`. Repeat `--to`, `--reply-to`, `--var`, `--tag` and `--attach` to give more than one, or list recipients with commas. `postilon emails reschedule <id> <time>` moves a scheduled email to another time.
+`send` also takes `--cc`, `--bcc`, `--reply-to`, `--header "Name: value"`, `--schedule <RFC 3339 time>`, `--stream <name>` and `--idempotency-key`. `--var-json 'items=[{"name":"Shirt"}]'` gives a template a list. Repeat `--to`, `--reply-to`, `--var`, `--tag` and `--attach` to give more than one, or list recipients with commas. `postilon emails reschedule <id> <time>` moves a scheduled email to another time.
 
 Emails are sent with a template's published version: `templates update` changes the draft, and `templates publish <id>` makes it the one that is sent. `templates list` and `templates get` show whether a template is a `draft`, `published` or has unpublished changes, and its variables with their type and fallback. `templates duplicate <id>` copies a template into a new draft. `templates create` and `update` take `--alias reset-password`, and the alias works wherever a template ID does, `send --template` included. `domains add <name> --return-path send` chooses the return path's subdomain (default `bounces`).
+
+## Templates in Git
+
+```bash
+postilon templates pull                       # save every template's draft in templates/<alias>/
+postilon templates push --dry-run             # show what the files would change
+postilon templates push --publish             # create and update templates from the files, and publish them
+```
+
+Each folder has a `template.json` (name, layout, subject, variables, translations), `content.html`, `content.txt` and, for other languages, `content.<language>.html`. The guide has a GitHub Actions workflow and React Email and MJML: [postilon.com/docs/cli#templates-in-git](https://postilon.com/docs/cli#templates-in-git).
 
 ## Audience, broadcasts and automations
 
@@ -67,11 +77,11 @@ postilon automations retry aut_… run_…
 | `inbound` | `list`, `get <id>`, `raw <id>`, `attachment <id> <index>` |
 | `inboxes` | `list`, `create <address>`, `remove <inbox>`, `threads <inbox>`, `thread <inbox> <thread-id>`, `reply <inbox> <thread-id>` |
 | `webhooks` | `list`, `get`, `add <url>`, `update`, `remove`, `test`, `events`, `deliveries`, `replay <delivery-id>` |
-| `templates` | `list`, `get`, `create <name>`, `update`, `publish <id>`, `duplicate <id>`, `remove` |
+| `templates` | `list`, `get`, `create <name>`, `update`, `publish <id>`, `duplicate <id>`, `remove`, `pull`, `push` |
 | `suppressions` | `list`, `add <address>`, `remove <address>` |
 | `streams` | `list`, `create <name> [--description <text>]`, `remove <name>` |
 | `contacts` | `list`, `get`, `create <email>`, `update`, `remove`, `add-segment <contact> <segment-id>`, `remove-segment`, `import <file>` (take an address or a contact ID) |
-| `segments` | `list`, `create <name>`, `remove <id>`, `contacts <id>` |
+| `segments` | `list`, `create <name>` (`--conditions <json>` for a dynamic one), `remove <id>`, `contacts <id>` |
 | `topics` | `list`, `create <name> --default <opt_in\|opt_out>`, `remove <id>` |
 | `broadcasts` | `list`, `get`, `create`, `send <id> [--at <time>]`, `test <id> --to <address>`, `cancel`, `recipients` |
 | `automations` | `list`, `get`, `activate`, `pause`, `runs <id>`, `retry <id> <run-id>`, `test-step <id> <step-key> --to <address>` |
