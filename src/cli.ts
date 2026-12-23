@@ -9,6 +9,8 @@ import { contacts } from "./commands/contacts.js";
 import { domains } from "./commands/domains.js";
 import { emails } from "./commands/emails.js";
 import { events } from "./commands/events.js";
+import { forms } from "./commands/forms.js";
+import { forwarding } from "./commands/forwarding.js";
 import { inbound } from "./commands/inbound.js";
 import { inboxes } from "./commands/inboxes.js";
 import { segments } from "./commands/segments.js";
@@ -30,6 +32,7 @@ const COMMANDS: Record<string, Command | Group> = {
   emails,
   domains,
   inbound,
+  forwarding,
   inboxes,
   webhooks,
   templates,
@@ -38,6 +41,7 @@ const COMMANDS: Record<string, Command | Group> = {
   contacts,
   segments,
   topics,
+  forms,
   broadcasts,
   automations,
   events,

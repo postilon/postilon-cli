@@ -67,7 +67,7 @@ describe("help and usage", () => {
     assert.equal(root.code, 0);
     for (const name of [
       "login", "send", "emails", "domains", "inbound", "inboxes", "webhooks", "templates", "suppressions", "streams",
-      "contacts", "segments", "topics", "broadcasts", "automations", "events", "api-keys", "credits",
+      "contacts", "segments", "topics", "forms", "forwarding", "broadcasts", "automations", "events", "api-keys", "credits",
     ]) {
       assert.match(root.stdout, new RegExp(`^  ${name} `, "m"));
     }
@@ -220,6 +220,27 @@ describe("send", () => {
     assert.equal(calls[0].body.scheduled_at, "2026-11-01T09:00:00Z");
   });
 
+  it("sends the options that limit, collect and track emails", async () => {
+    const calls = mockFetch(() => json(202, { id: "msg_1", status: "queued", to: ["b@example.com"], environment: "test" }));
+    const base = ["send", "-f", "a@acme.com", "-t", "b@example.com", "--template", "code"];
+    const res = await cli([
+      ...base, "--expires", "in 10 minutes", "--throttle", "low-stock=1 day", "--throttle-limit", "2", "--language", "pt-BR",
+      "--topic", "top_1", "--track-opens", "off", "--track-clicks", "on", "--no-store-content",
+    ]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.deepEqual(calls[0].body, {
+      from: "a@acme.com", to: "b@example.com", template_id: "code", expires_at: "in 10 minutes",
+      throttle: { key: "low-stock", window: "1 day", limit: 2 }, language: "pt-BR", topic_id: "top_1",
+      open_tracking: false, click_tracking: true, store_content: false,
+    });
+    await cli([...base, "--digest", "post=12=30 minutes"]);
+    assert.deepEqual(calls[1].body.digest, { key: "post=12", window: "30 minutes" });
+    for (const bad of [["--digest", "comments"], ["--throttle", "=1 day"], ["--throttle-limit", "2"], ["--track-opens", "no"]]) {
+      assert.equal((await cli([...base, ...bad])).code, 2, bad.join(" "));
+    }
+    assert.equal(calls.length, 2);
+  });
+
   it("refuses --html with --html-file and a malformed --var", async () => {
     mockFetch();
     assert.equal((await cli(["send", "-f", "a@acme.com", "-t", "b@example.com", "--html", "x", "--html-file", "y"])).code, 2);
@@ -239,6 +260,36 @@ describe("emails", () => {
     assert.match(res.stdout, /^ID +STATUS +TO +SUBJECT +CREATED\n/);
     assert.match(res.stdout, /msg_1 +delivered +jane@example\.com +Hi +2026-10-27 09:14/);
     assert.match(res.stdout, /11–11 of 30\. Next page: --offset 11/);
+  });
+
+  it("filters by stream, tag and template", async () => {
+    const calls = mockFetch(() => json(200, page([])));
+    await cli(["emails", "list", "--stream", "receipts", "--tag", "category:receipt", "--template", "tmpl_1"]);
+    assert.deepEqual(calls[0].query, { stream: "receipts", tag: "category:receipt", template_id: "tmpl_1" });
+  });
+
+  it("shows an email's expiry, throttle and digest", async () => {
+    const email = { id: "msg_1", status: "scheduled", from: "a@acme.com", to: ["b@example.com"], events: [], created_at: "2026-12-23T09:00:00Z" };
+    mockFetch(() => json(200, { ...email, expires_at: "2026-12-23T09:10:00Z", throttle: { key: "low-stock", limit: 2, window: "1 day" }, digest: { key: "comments", window: "30 minutes", count: 3 } }));
+    const { stdout } = await cli(["emails", "get", "msg_1"]);
+    assert.match(stdout, /Expires +2026-12-23 09:10\n?/);
+    assert.match(stdout, /Throttle +low-stock, 2 per 1 day\n/);
+    assert.match(stdout, /Digest +comments, over 30 minutes: 3 emails in one\n/);
+  });
+
+  it("checks an email, and exits with 1 on an error only", async () => {
+    writeFileSync(join(dir, "body.html"), "<a href='https://acme.com/gone'>Go</a>");
+    let issue = { code: "broken_link", severity: "error", message: "https://acme.com/gone answers 404." };
+    const calls = mockFetch(() => json(200, { object: "email_check", passed: issue?.severity !== "error", issues: issue ? [issue] : [], links: [] }));
+    const failed = await cli(["emails", "check", "-s", "Hi", "--html-file", "body.html"]);
+    assert.deepEqual([calls[0].method, calls[0].path, calls[0].body], ["POST", "/v1/emails/check", { subject: "Hi", html: "<a href='https://acme.com/gone'>Go</a>" }]);
+    assert.equal(failed.code, 1);
+    assert.match(failed.stdout, /error +broken_link +https:\/\/acme\.com\/gone answers 404\./);
+    issue = { ...issue, severity: "warning" };
+    assert.equal((await cli(["emails", "check", "--text", "Hi"])).code, 0);
+    issue = undefined;
+    assert.equal((await cli(["emails", "check", "--text", "Hi"])).stdout, "No issues found.\n");
+    assert.equal((await cli(["emails", "check"])).code, 2);
   });
 
   it("rejects a non-numeric --limit", async () => {
@@ -287,6 +338,7 @@ describe("templates", () => {
   const template = {
     id: "tmpl_1",
     name: "Order shipped",
+    folder: "Shop",
     subject_template: "Order {{ order_id }}",
     html_template: "<p>{{ total }}</p>",
     text_template: "",
@@ -303,17 +355,27 @@ describe("templates", () => {
   };
 
   it("shows a template's status and variables", async () => {
-    mockFetch((c) => (c.path === "/v1/templates" ? json(200, page([template, { ...template, id: "tmpl_2", status: "draft", published_at: null, has_unpublished_versions: false }])) : json(200, template)));
+    mockFetch((c) => (c.path === "/v1/templates" ? json(200, page([template, { ...template, id: "tmpl_2", folder: null, status: "draft", published_at: null, has_unpublished_versions: false }])) : json(200, template)));
     const list = await cli(["templates", "list"]);
     assert.equal(list.code, 0, list.stderr);
-    assert.match(list.stdout, /^ID +NAME +STATUS +SUBJECT +UPDATED\n/);
-    assert.match(list.stdout, /tmpl_1 +Order shipped +published, unpublished changes +Order \{\{ order_id \}\}/);
-    assert.match(list.stdout, /tmpl_2 +Order shipped +draft +Order/);
+    assert.match(list.stdout, /^ID +NAME +FOLDER +STATUS +SUBJECT +UPDATED\n/);
+    assert.match(list.stdout, /tmpl_1 +Order shipped +Shop +published, unpublished changes +Order \{\{ order_id \}\}/);
+    assert.match(list.stdout, /tmpl_2 +Order shipped +- +draft +Order/);
 
     const got = await cli(["templates", "get", "tmpl_1"]);
     assert.match(got.stdout, /Status +published, unpublished changes\n/);
     assert.match(got.stdout, /Published +2026-12-20 09:00\n/);
+    assert.match(got.stdout, /Folder +Shop\n/);
     assert.match(got.stdout, /Variables +name \(fallback "there"\), order_id, total \(number, fallback 0\)\n/);
+  });
+
+  it("lists one folder, and moves a template to a folder or out of it", async () => {
+    const calls = mockFetch((c) => json(200, c.path === "/v1/templates" ? page([template]) : template));
+    await cli(["templates", "list", "--folder", "Shop"]);
+    assert.deepEqual(calls[0].query, { folder: "Shop" });
+    await cli(["templates", "update", "tmpl_1", "--folder", "Billing"]);
+    await cli(["templates", "update", "tmpl_1", "--folder", ""]);
+    assert.deepEqual([calls[1].body, calls[2].body], [{ folder: "Billing" }, { folder: "" }]);
   });
 
   it("publishes and duplicates a template", async () => {
@@ -365,12 +427,12 @@ describe("templates", () => {
 
 describe("template files", () => {
   const base = {
-    type: "template", alias: null, layout_id: null, design: null, translations: [], variables: [], subject_template: "",
+    type: "template", alias: null, folder: null, layout_id: null, design: null, translations: [], variables: [], subject_template: "",
     html_template: "", text_template: "", status: "published", published_at: "2026-12-20T09:00:00Z", has_unpublished_versions: false,
   };
   const brand = { ...base, id: "tmpl_1", type: "layout", alias: "brand", name: "Brand", html_template: "<b>{{ @content }}</b>" };
   const welcome = {
-    ...base, id: "tmpl_2", alias: "welcome", name: "Welcome", layout_id: "tmpl_1", subject_template: "Hi {{ name }}",
+    ...base, id: "tmpl_2", alias: "welcome", name: "Welcome", folder: "Onboarding", layout_id: "tmpl_1", subject_template: "Hi {{ name }}",
     html_template: "<p>Hi</p>", text_template: "Hi", design: { version: 1, blocks: [] },
     variables: [{ key: "name", type: "string", fallback_value: "there" }],
     translations: [{ language: "id", subject_template: "Halo", html_template: "<p>Halo</p>", text_template: "", design: { version: 1, blocks: [1] } }],
@@ -399,7 +461,7 @@ describe("template files", () => {
     assert.equal(pulled.code, 0, pulled.stderr);
     assert.match(pulled.stdout, /^welcome\nbrand\ntmpl_3\n3 saved in /);
     assert.deepEqual(JSON.parse(read("welcome/template.json")), {
-      name: "Welcome", type: "template", layout_id: "brand", subject_template: "Hi {{ name }}", variables: welcome.variables,
+      name: "Welcome", type: "template", folder: "Onboarding", layout_id: "brand", subject_template: "Hi {{ name }}", variables: welcome.variables,
       translations: { id: { subject_template: "Halo" } },
     });
     assert.deepEqual([read("welcome/content.html"), read("welcome/content.txt"), read("welcome/content.id.html")], ["<p>Hi</p>", "Hi", "<p>Halo</p>"]);
@@ -428,6 +490,9 @@ describe("template files", () => {
       text_template: "Hello", layout_id: null, variables: ["name"],
       translations: [{ language: "id", subject_template: "Halo", html_template: "<p>Halo</p>", text_template: "Halo", design: { version: 1, blocks: [1] } }],
     }]]);
+
+    write("welcome/template.json", JSON.stringify({ folder: null }));
+    assert.match((await cli(["templates", "push", "--dry-run"])).stdout, /welcome: would be updated \(text, folder\)/);
 
     write("welcome/content.html", "<p>New</p>");
     assert.match((await cli(["templates", "push"])).stdout, /New HTML turns this visual template into an HTML one/);
@@ -582,6 +647,60 @@ describe("webhooks", () => {
     const res = await cli(["webhooks", "deliveries", "--webhook", "wh_1"]);
     assert.equal(calls[1].query.webhook_id, "wh_1");
     assert.equal(res.stdout, "No deliveries.\n");
+  });
+});
+
+describe("webhook batches", () => {
+  it("turns batches on and off, and shows why an endpoint was turned off", async () => {
+    const calls = mockFetch(() => json(200, { id: "wh_1", url: "https://acme.com/hook", subscribed_events: ["*"], batch: true, is_active: false, disabled_reason: "Failed for 3 days." }));
+    const added = await cli(["webhooks", "add", "https://acme.com/hook", "--batch"]);
+    assert.match(added.stdout, /Batches +yes\n/);
+    assert.match(added.stdout, /Turned off +Failed for 3 days\.\n?/);
+    await cli(["webhooks", "update", "wh_1", "--batch", "off"]);
+    assert.deepEqual([calls[0].body, calls[1].body], [{ url: "https://acme.com/hook", batch: true }, { batch: false }]);
+    assert.equal((await cli(["webhooks", "update", "wh_1", "--batch", "yes"])).code, 2);
+  });
+});
+
+describe("forwarding", () => {
+  const rule = {
+    id: "fwd_1", recipient: "billing@reply.acme.com", from_contains: "@stripe.com", subject_contains: "", forward_to: ["a@acme.com", "b@acme.com"],
+    enabled: true, receiving: true, created_at: "2026-12-23T09:00:00Z",
+  };
+
+  it("adds, lists, turns off and removes a rule", async () => {
+    const calls = mockFetch((c) => json(200, c.method === "GET" ? page([rule, { ...rule, id: "fwd_2", receiving: false }]) : c.method === "DELETE" ? { deleted: true } : rule));
+    const added = await cli(["forwarding", "add", "billing@reply.acme.com", "--to", "a@acme.com,b@acme.com", "--from-contains", "@stripe.com"]);
+    assert.equal(added.code, 0, added.stderr);
+    assert.deepEqual([calls[0].method, calls[0].path, calls[0].body], ["POST", "/v1/forwarding-rules", { recipient: "billing@reply.acme.com", forward_to: ["a@acme.com", "b@acme.com"], from_contains: "@stripe.com" }]);
+    const { stdout } = await cli(["forwarding", "list"]);
+    assert.match(stdout, /fwd_1 +billing@reply\.acme\.com +a@acme\.com, b@acme\.com +@stripe\.com +any +on\n/);
+    assert.match(stdout, /fwd_2 .* not receiving\n/);
+    assert.equal((await cli(["forwarding", "disable", "fwd_1"])).stdout, "Disabled fwd_1.\n");
+    assert.deepEqual([calls[2].method, calls[2].path, calls[2].body], ["PATCH", "/v1/forwarding-rules/fwd_1", { enabled: false }]);
+    assert.equal((await cli(["forwarding", "remove", "fwd_1"])).stdout, "Deleted fwd_1.\n");
+    assert.equal((await cli(["forwarding", "add", "billing@reply.acme.com"])).code, 2);
+  });
+});
+
+describe("forms", () => {
+  const form = {
+    id: "frm_1", name: "Newsletter", status: "active", title: "Join", fields: [{ key: "email", required: true }, { key: "first_name", required: false }],
+    segment_ids: ["seg_1"], topic_ids: [], double_opt_in: true, url: "https://track.postilon.com/f/frm_1", signups: 1200, pending: 3,
+    created_at: "2026-12-23T09:00:00Z", updated_at: "2026-12-23T09:00:00Z",
+  };
+
+  it("shows forms and their signups, and pauses one", async () => {
+    const signup = { email: "jane@example.com", fields: {}, status: "pending", contact_id: null, submitted_at: "2026-12-23T09:00:00Z", confirmed_at: null };
+    const calls = mockFetch((c) => json(200, c.path.endsWith("/submissions") ? page([signup]) : c.path === "/v1/forms" ? page([form]) : form));
+    assert.match((await cli(["forms", "list"])).stdout, /frm_1 +Newsletter +active +1,200 +https:/);
+    assert.match((await cli(["forms", "get", "frm_1"])).stdout, /Fields +email \(required\), first_name\n/);
+    const signups = await cli(["forms", "submissions", "frm_1", "--status", "pending"]);
+    assert.deepEqual(calls[2].query, { status: "pending" });
+    assert.match(signups.stdout, /jane@example\.com +pending +- +2026-12-23 09:00 +-/);
+    assert.equal((await cli(["forms", "pause", "frm_1"])).stdout, "Paused frm_1.\n");
+    assert.deepEqual([calls[3].method, calls[3].body], ["PATCH", { status: "paused" }]);
+    assert.equal((await cli(["forms", "submissions", "frm_1", "--status", "new"])).code, 2);
   });
 });
 
@@ -837,6 +956,22 @@ describe("contacts, segments and topics", () => {
     assert.equal(calls[4].method, "DELETE");
   });
 
+  it("records how a person agreed, and lists the consent records", async () => {
+    const record = { subscription: "opt_in", topic_id: null, topic_name: null, source: "api", source_id: "key_1", consent: { place: "Checkout page" }, created_at: "2026-12-23T09:00:00Z" };
+    const calls = mockFetch((c) =>
+      json(200, c.path.endsWith("/consents") ? page([record, { ...record, subscription: "opt_out", topic_id: "top_1", topic_name: "News", source: "one_click", source_id: undefined, consent: undefined }]) : contact),
+    );
+    await cli(["contacts", "create", "jane@example.com", "--consent-place", "Checkout page", "--consent-text", "Send me news", "--consent-at", "2026-12-01T09:00:00Z"]);
+    assert.deepEqual(calls[0].body.consent, { place: "Checkout page", text: "Send me news", given_at: "2026-12-01T09:00:00Z" });
+    await cli(["contacts", "update", "con_1", "--resubscribe", "--consent-place", "Phone"]);
+    assert.deepEqual(calls[1].body, { unsubscribed: false, consent: { place: "Phone" } });
+
+    const { stdout } = await cli(["contacts", "consents", "jane@example.com"]);
+    assert.equal(calls[2].path, "/v1/contacts/jane%40example.com/consents");
+    assert.match(stdout, /2026-12-23 09:00 +opted in +all marketing +api key_1 +Checkout page\n/);
+    assert.match(stdout, /opted out +News +one_click +-\n/);
+  });
+
   it("imports a CSV file as multipart form data", async () => {
     writeFileSync(join(dir, "customers.csv"), "email,first_name\njane@example.com,Jane\n");
     const calls = mockFetch(() =>
@@ -988,10 +1123,10 @@ describe("automations and events", () => {
   });
 
   it("shows run counts with canceled runs", async () => {
-    mockFetch(() => json(200, { ...automation, stats: { runs: 9, running: 1, completed: 4, failed: 1, canceled: 2, skipped: 1, quota_exceeded: 0, emails: 5 } }));
+    mockFetch(() => json(200, { ...automation, stats: { runs: 9, running: 1, completed: 4, failed: 1, canceled: 2, skipped: 1, quota_exceeded: 0, exited: 3, emails: 5 } }));
     const res = await cli(["automations", "get", "aut_1"]);
     assert.equal(res.code, 0, res.stderr);
-    assert.match(res.stdout, /RUNS +RUNNING +COMPLETED +FAILED +CANCELED +SKIPPED +QUOTA EXCEEDED +EMAILS\n9 +1 +4 +1 +2 +1 +0 +5/);
+    assert.match(res.stdout, /RUNS +RUNNING +COMPLETED +FAILED +CANCELED +SKIPPED +QUOTA EXCEEDED +EXITED +EMAILS\n9 +1 +4 +1 +2 +1 +0 +3 +5/);
   });
 
   it("shows branches as a tree, with add to segment and update contact steps", async () => {

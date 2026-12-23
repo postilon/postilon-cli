@@ -1,23 +1,19 @@
-import type { ApiKey, CreateApiKeyParams } from "@postilon/node";
+import type { ApiKey, ApiKeyPermissions, CreateApiKeyParams } from "@postilon/node";
 import { int, list as listOf, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Group, type Values } from "../context.js";
 import { details, listTable, number, when } from "../format.js";
 import { domainId } from "./domains.js";
 
-// The scope custom and its permissions are newer than the @postilon/node this depends on.
-type Permissions = Record<string, "read" | "write">;
-type NewScope = CreateApiKeyParams["scope"] | "custom";
-
 const PERMISSIONS = "emails, templates, domains, audience, broadcasts, automations, inboxes, webhooks, suppressions, streams, analytics, logs";
 
 /** `--permissions emails=write,domains=read`. The API checks the names. */
-function permissionsOption(values: Values): Permissions | undefined {
+function permissionsOption(values: Values): ApiKeyPermissions | undefined {
   const items = listOf(values, "permissions");
   if (!items) {
     if (values.permissions !== undefined) throw new UsageError("--permissions takes <name>=<read|write>, such as emails=write,domains=read.");
     return undefined;
   }
-  const permissions: Permissions = {};
+  const permissions: Record<string, "read" | "write"> = {};
   for (const item of items) {
     const [, name, access] = /^([^=\s]+)\s*=\s*(read|write)$/.exec(item) ?? [];
     if (!name) throw new UsageError(`--permissions takes <name>=<read|write>, such as emails=write,domains=read, not "${item}".`);
@@ -29,8 +25,7 @@ function permissionsOption(values: Values): Permissions | undefined {
 
 /** `emails: write, domains: read`, undefined for a key without its own permissions. */
 function permissionsText(k: ApiKey): string | undefined {
-  const { permissions } = k as { permissions?: Permissions };
-  return permissions && Object.entries(permissions).map(([name, access]) => `${name}: ${access}`).join(", ");
+  return k.permissions && Object.entries(k.permissions).map(([name, access]) => `${name}: ${access}`).join(", ");
 }
 
 const list: Command = {
@@ -85,7 +80,7 @@ Example:
     if (scope === "custom" && !permissions) throw new UsageError("--scope custom needs --permissions, such as emails=write,domains=read.");
     if (scope !== "custom" && permissions) throw new UsageError("--permissions needs the scope custom: leave out --scope.");
     const domain = str(values, "domain");
-    const body: Omit<CreateApiKeyParams, "scope"> & { scope?: NewScope; permissions?: Permissions } = {
+    const body: CreateApiKeyParams = {
       name: name!,
       ...(environment && { environment }),
       ...(scope && { scope }),
@@ -93,7 +88,7 @@ Example:
       ...(domain && { domain_id: await domainId(ctx, domain) }),
       ...(values["expires-in-days"] !== undefined && { expires_in_days: int(values, "expires-in-days") }),
     };
-    const res = await ctx.client().apiKeys.create(body as CreateApiKeyParams);
+    const res = await ctx.client().apiKeys.create(body);
     const k = res.api_key;
     ctx.print(res, () =>
       details([
@@ -109,15 +104,12 @@ Example:
   },
 };
 
-// Pausing keys is newer than the @postilon/node this depends on.
-type PausableKey = Omit<ApiKey, "status"> & { status: ApiKey["status"] | "paused" };
-
 const pause: Command = {
   summary: "Stop an API key until it is resumed",
   args: ["<id>"],
   notes: "Requests and SMTP logins with a paused key are refused. If you pause the key this CLI uses, resume it in the dashboard or with another key.",
   async run(ctx, { positionals: [id] }) {
-    const k = await ctx.request<PausableKey>("POST", `/v1/api-keys/${encodeURIComponent(id!)}/pause`);
+    const k = await ctx.client().apiKeys.pause(id!);
     ctx.print(k, () => (k.status === "paused" ? `Paused ${k.name} (${k.id}). Let it work again with: postilon api-keys resume ${k.id}` : `${k.name} (${k.id}) is already ${k.status}.`));
   },
 };
@@ -126,7 +118,7 @@ const resume: Command = {
   summary: "Let a paused API key work again",
   args: ["<id>"],
   async run(ctx, { positionals: [id] }) {
-    const k = await ctx.request<PausableKey>("POST", `/v1/api-keys/${encodeURIComponent(id!)}/resume`);
+    const k = await ctx.client().apiKeys.resume(id!);
     ctx.print(k, () => (k.status === "active" ? `${k.name} (${k.id}) is active.` : `${k.name} (${k.id}) is ${k.status}, so it cannot be resumed.`));
   },
 };

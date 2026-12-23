@@ -40,8 +40,7 @@ function broadcastDetails(b: Broadcast): string {
         ["DELIVERED", "OPENED", "CLICKED", "BOUNCED", "COMPLAINED", "UNSUBSCRIBED", "FAILED", "CANCELED"],
         [[s.delivered, s.opened, s.clicked, s.bounced, s.complained, s.unsubscribed, s.failed, s.canceled].map(number)],
       );
-    // machine_opened is newer than the @postilon/node this depends on.
-    const automatic = (s as { machine_opened?: number }).machine_opened;
+    const automatic = s.machine_opened;
     if (automatic) {
       text += `\n\n${number(automatic)} of the ${number(s.opened)} opened were only loaded by the email app, such as Apple Mail, and may not have been read.`;
     }

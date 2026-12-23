@@ -35,7 +35,7 @@ postilon send -f billing@acme.com -t jane@example.com -s "Receipt" \
 postilon send -f hello@acme.com -t jane@example.com --template tmpl_welcome --var name=Jane
 ```
 
-`send` also takes `--cc`, `--bcc`, `--reply-to`, `--header "Name: value"`, `--schedule <RFC 3339 time>`, `--stream <name>` and `--idempotency-key`. `--var-json 'items=[{"name":"Shirt"}]'` gives a template a list. Repeat `--to`, `--reply-to`, `--var`, `--tag` and `--attach` to give more than one, or list recipients with commas. `postilon emails reschedule <id> <time>` moves a scheduled email to another time.
+`send` also takes `--cc`, `--bcc`, `--reply-to`, `--header "Name: value"`, `--schedule <RFC 3339 time>`, `--stream <name>`, `--expires "in 10 minutes"`, `--digest "comments=30 minutes"`, `--throttle "low-stock=1 day"`, `--language`, `--topic` and `--idempotency-key`. `--var-json 'items=[{"name":"Shirt"}]'` gives a template a list. Repeat `--to`, `--reply-to`, `--var`, `--tag` and `--attach` to give more than one, or list recipients with commas. `postilon emails reschedule <id> <time>` moves a scheduled email to another time.
 
 Emails are sent with a template's published version: `templates update` changes the draft, and `templates publish <id>` makes it the one that is sent. `templates list` and `templates get` show whether a template is a `draft`, `published` or has unpublished changes, and its variables with their type and fallback. `templates duplicate <id>` copies a template into a new draft. `templates create` and `update` take `--alias reset-password`, and the alias works wherever a template ID does, `send --template` included. `domains add <name> --return-path send` chooses the return path's subdomain (default `bounces`).
 
@@ -71,18 +71,20 @@ postilon automations retry aut_… run_…
 | --- | --- |
 | `login`, `logout`, `whoami` | Save, remove and show the API key |
 | `send` | Send an email |
-| `emails` | `list`, `get <id>`, `reschedule <id> <time>`, `cancel <id>` |
+| `emails` | `list`, `get <id>`, `check --html-file <path>` (find broken links and other problems before sending), `reschedule <id> <time>`, `cancel <id>` |
 | `domains` | `list`, `get`, `add <name>`, `verify`, `update`, `remove` (take a name such as `acme.com` or a `dom_…` ID) |
 | `domains tracking` | `get <domain>`, `set <domain> <subdomain>`, `verify <domain>`, `remove <domain>` |
 | `inbound` | `list`, `get <id>`, `raw <id>`, `attachment <id> <index>` |
+| `forwarding` | `list`, `add <address> --to <address>`, `enable <id>`, `disable <id>`, `remove <id>` |
 | `inboxes` | `list`, `create <address>`, `remove <inbox>`, `threads <inbox>`, `thread <inbox> <thread-id>`, `reply <inbox> <thread-id>` |
 | `webhooks` | `list`, `get`, `add <url>`, `update`, `remove`, `test`, `events`, `deliveries`, `replay <delivery-id>`, `listen <url>` (events to a server on your computer) |
 | `templates` | `list`, `get`, `create <name>`, `update`, `publish <id>`, `duplicate <id>`, `remove`, `pull`, `push` |
 | `suppressions` | `list`, `add <address>`, `remove <address>` |
 | `streams` | `list`, `create <name> [--description <text>]`, `remove <name>` |
-| `contacts` | `list`, `get`, `create <email>`, `update`, `remove`, `add-segment <contact> <segment-id>`, `remove-segment`, `import <file>` (take an address or a contact ID) |
+| `contacts` | `list`, `get`, `create <email>`, `update`, `remove`, `consents <contact>` (their opt-ins and opt-outs), `add-segment <contact> <segment-id>`, `remove-segment`, `import <file>` (take an address or a contact ID) |
 | `segments` | `list`, `create <name>` (`--conditions <json>` for a dynamic one), `remove <id>`, `contacts <id>` |
 | `topics` | `list`, `create <name> --default <opt_in\|opt_out>`, `remove <id>` |
+| `forms` | `list`, `get <id>`, `submissions <id>`, `pause <id>`, `resume <id>` |
 | `broadcasts` | `list`, `get`, `create`, `send <id> [--at <time>]`, `test <id> --to <address>`, `cancel`, `recipients` |
 | `automations` | `list`, `get`, `activate`, `pause`, `runs <id>`, `retry <id> <run-id>`, `test-step <id> <step-key> --to <address>` |
 | `events` | `send --event <name> --email <address>`, `list` |

@@ -1,5 +1,5 @@
-import type { EmailStatus } from "@postilon/node";
-import { int, page, pageHelp, pageOptions, str } from "../args.js";
+import type { CheckEmailParams, EmailStatus, EmailThrottle } from "@postilon/node";
+import { content, int, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Group } from "../context.js";
 import { details, listTable, table, truncate, when } from "../format.js";
 
@@ -10,12 +10,18 @@ const list: Command = {
     status: { type: "string" },
     search: { type: "string", short: "q" },
     source: { type: "string" },
+    stream: { type: "string" },
+    tag: { type: "string" },
+    template: { type: "string" },
     days: { type: "string" },
   },
   help: [
     ["--status <status>", "Only this status, such as bounced"],
     ["-q, --search <text>", "Search the subject, ID, sender and recipients"],
     ["--source <source>", "api or smtp"],
+    ["--stream <name>", "Only emails sent in this stream"],
+    ["--tag <name:value>", "Only emails with this tag, such as category:receipt, or a name for all its values"],
+    ["--template <id>", "Only emails sent with this template (tmpl_…)"],
     ["--days <n>", "Only the last n days"],
     ...pageHelp,
   ],
@@ -28,6 +34,9 @@ const list: Command = {
       status: str(values, "status") as EmailStatus | undefined,
       q: str(values, "search"),
       source,
+      stream: str(values, "stream"),
+      tag: str(values, "tag"),
+      template_id: str(values, "template"),
       days: int(values, "days"),
     });
     ctx.print(emails, () =>
@@ -41,6 +50,9 @@ const list: Command = {
     );
   },
 };
+
+/** `low-stock, 2 per 1 day`. */
+const throttleText = (t: EmailThrottle) => `${t.key}, ${t.limit ?? 1} per ${t.window}`;
 
 const get: Command = {
   summary: "Show an email and its events",
@@ -59,10 +71,15 @@ const get: Command = {
         ["Reply-To", e.reply_to],
         ["Subject", e.subject],
         ["Template", e.template_id],
+        ["Language", e.language],
+        ["Topic", e.topic_id],
+        ["Throttle", e.throttle && throttleText(e.throttle)],
+        ["Digest", e.digest && `${e.digest.key}, over ${e.digest.window}: ${e.digest.count} email${e.digest.count === 1 ? "" : "s"} in one`],
         ["Tags", e.tags?.map((t) => `${t.name}=${t.value}`).join(", ")],
         ["Credits", e.credits_used],
         ["Created", when(e.created_at)],
         ["Scheduled", when(e.scheduled_at)],
+        ["Expires", when(e.expires_at)],
         ["Sent", when(e.sent_at)],
         ["Delivered", when(e.delivered_at)],
       ]);
@@ -93,7 +110,45 @@ const cancel: Command = {
   },
 };
 
+const check: Command = {
+  summary: "Check an email's content before sending it",
+  options: {
+    from: { type: "string", short: "f" },
+    subject: { type: "string", short: "s" },
+    html: { type: "string" },
+    "html-file": { type: "string" },
+    text: { type: "string" },
+    "text-file": { type: "string" },
+  },
+  help: [
+    ["-f, --from <address>", "Also check the sender and its domain"],
+    ["-s, --subject <text>", "Subject"],
+    ["--html <html>", "HTML body"],
+    ["--html-file <path>", "HTML body from a file (- for standard input)"],
+    ["--text <text>", "Plain-text body"],
+    ["--text-file <path>", "Plain-text body from a file (- for standard input)"],
+  ],
+  notes: "Looks for broken links and images, missing parts and what hurts delivery. Nothing is sent. Placeholders may stay in.\nExits with 1 when it finds an error, so CI can stop on it; a warning does not count.",
+  async run(ctx, { values }) {
+    const params: CheckEmailParams = {};
+    const from = str(values, "from");
+    const subject = str(values, "subject");
+    const html = await content(ctx, values, "html");
+    const text = await content(ctx, values, "text");
+    if (from !== undefined) params.from = from;
+    if (subject !== undefined) params.subject = subject;
+    if (html !== undefined) params.html = html;
+    if (text !== undefined) params.text = text;
+    if (Object.keys(params).length === 0) throw new UsageError("Pass --html, --text, --subject or --from, or a file.");
+    const res = await ctx.client().emails.check(params);
+    ctx.print(res, () =>
+      res.issues.length ? table(["SEVERITY", "CODE", "ISSUE"], res.issues.map((i) => [i.severity, i.code, i.message])) : "No issues found.",
+    );
+    if (!res.passed) throw new Error("The email has errors.");
+  },
+};
+
 export const emails: Group = {
-  summary: "List, show, reschedule and cancel sent emails",
-  commands: { list, get, reschedule, cancel },
+  summary: "List, show, check, reschedule and cancel emails",
+  commands: { list, get, check, reschedule, cancel },
 };

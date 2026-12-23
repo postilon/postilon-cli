@@ -3,12 +3,9 @@ import { find, onOff, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Context, type Group, type Values } from "../context.js";
 import { details, listTable, table, when } from "../format.js";
 
-// The tls setting is newer than the @postilon/node this depends on.
-type Tls = { tls?: "opportunistic" | "enforced" };
-
 const tlsHelp: [string, string] = ["--tls <opportunistic|enforced>", "enforced: never deliver to servers without TLS (default opportunistic)"];
 
-function tlsOption(values: Values): Tls["tls"] {
+function tlsOption(values: Values): Domain["tls"] | undefined {
   const v = str(values, "tls");
   if (v !== undefined && v !== "opportunistic" && v !== "enforced") throw new UsageError("--tls takes opportunistic or enforced.");
   return v;
@@ -40,7 +37,7 @@ function domainDetails(d: Domain): string {
       ["Status", d.status],
       ["Open tracking", d.open_tracking_enabled ? "on" : "off"],
       ["Click tracking", d.click_tracking_enabled ? "on" : "off"],
-      ["TLS", (d as Domain & Tls).tls],
+      ["TLS", d.tls],
       ["Inbound domain", d.inbound_domain || "off"],
       ["Verified", when(d.verified_at)],
       ["Created", when(d.created_at)],
@@ -85,8 +82,7 @@ const add: Command = {
   options: { "return-path": { type: "string" }, tls: { type: "string" } },
   help: [["--return-path <subdomain>", "Subdomain of the return path, such as send (default bounces); fixed once added"], tlsHelp],
   async run(ctx, { values, positionals: [name] }) {
-    // custom_return_path is newer than the @postilon/node this depends on.
-    const params: CreateDomainParams & { custom_return_path?: string } & Tls = { domain_name: name! };
+    const params: CreateDomainParams = { domain_name: name! };
     const returnPath = str(values, "return-path");
     if (returnPath) params.custom_return_path = returnPath;
     const tls = tlsOption(values);
@@ -126,7 +122,7 @@ const update: Command = {
     ["--inbound-domain <name>", 'Receive email on this domain or a subdomain; "" turns inbound off'],
   ],
   async run(ctx, { values, positionals: [domain] }) {
-    const params: UpdateDomainParams & Tls = {};
+    const params: UpdateDomainParams = {};
     const open = onOff(values, "open-tracking");
     const click = onOff(values, "click-tracking");
     const tls = tlsOption(values);

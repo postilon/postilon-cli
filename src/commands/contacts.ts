@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
-import type { Contact, CreateContactParams, PropertyValue, UpdateContactParams } from "@postilon/node";
+import type { Consent, Contact, CreateContactParams, PropertyValue, UpdateContactParams } from "@postilon/node";
 import { list as listOf, page, pageHelp, pageOptions, pairs, str } from "../args.js";
 import { UsageError, type Command, type Context, type Group, type Values } from "../context.js";
-import { details, listTable, number, when } from "../format.js";
+import { details, listTable, number, truncate, when } from "../format.js";
 
 /**
  * `--property plan=pro`, typed as the property is defined (number, boolean or string).
@@ -31,6 +31,18 @@ async function properties(ctx: Context, values: Values): Promise<Record<string, 
 
 const segmentsOf = (values: Values) => listOf(values, "segment")?.map((id) => ({ id }));
 
+/** `--consent-place`, `--consent-text` and `--consent-at`: how the person agreed. */
+function consentOption(values: Values): Consent | undefined {
+  const consent: Consent = {};
+  const place = str(values, "consent-place");
+  const text = str(values, "consent-text");
+  const at = str(values, "consent-at");
+  if (place !== undefined) consent.place = place;
+  if (text !== undefined) consent.text = text;
+  if (at !== undefined) consent.given_at = at;
+  return Object.keys(consent).length ? consent : undefined;
+}
+
 function contactDetails(c: Contact): string {
   return details([
     ["ID", c.id],
@@ -53,6 +65,9 @@ const nameOptions: Command["options"] = {
   "last-name": { type: "string" },
   property: { type: "string", multiple: true },
   segment: { type: "string", multiple: true },
+  "consent-place": { type: "string" },
+  "consent-text": { type: "string" },
+  "consent-at": { type: "string" },
 };
 
 const nameHelp: [string, string][] = [
@@ -60,6 +75,9 @@ const nameHelp: [string, string][] = [
   ["--last-name <name>", "Last name"],
   ["--property <key=value>", "A contact property's value; repeat for more"],
   ["--segment <id>", "Add to this segment; repeat or separate with commas"],
+  ["--consent-place <text>", "Where the person agreed, such as Checkout page"],
+  ["--consent-text <text>", "The words they agreed to"],
+  ["--consent-at <time>", "When they agreed, as an RFC 3339 time, if not now"],
 ];
 
 const list: Command = {
@@ -110,6 +128,8 @@ const create: Command = {
     if (props) params.properties = Object.fromEntries(Object.entries(props).filter((e): e is [string, PropertyValue] => e[1] !== null));
     const segments = segmentsOf(values);
     if (segments) params.segments = segments;
+    const consent = consentOption(values);
+    if (consent) params.consent = consent;
     const c = await ctx.client().contacts.create(params);
     ctx.print(c, () => contactDetails(c));
   },
@@ -140,6 +160,8 @@ const update: Command = {
     }
     const props = await properties(ctx, values);
     if (props) params.properties = props;
+    const consent = consentOption(values);
+    if (consent) params.consent = consent;
     const c = await ctx.client().contacts.update(contact!, params);
     ctx.print(c, () => contactDetails(c));
   },
@@ -151,6 +173,27 @@ const remove: Command = {
   async run(ctx, { positionals: [contact] }) {
     const res = await ctx.client().contacts.delete(contact!);
     ctx.print(res, () => `Deleted ${contact}.`);
+  },
+};
+
+const consents: Command = {
+  summary: "List a contact's opt-ins and opt-outs, newest first",
+  args: ["<contact>"],
+  options: pageOptions,
+  help: pageHelp,
+  notes: "Each time the contact was subscribed or unsubscribed, by whom, and how they agreed. --json also has the words they agreed to.",
+  async run(ctx, { values, positionals: [contact] }) {
+    const paging = page(values);
+    const list = await ctx.client().contacts.listConsents(contact!, paging);
+    ctx.print(list, () =>
+      listTable(list, paging.offset ?? 0, "consent records", ["TIME", "CHANGE", "TOPIC", "SOURCE", "PLACE"], (r) => [
+        when(r.created_at),
+        r.subscription === "opt_in" ? "opted in" : "opted out",
+        r.topic_id === null ? "all marketing" : (r.topic_name ?? r.topic_id),
+        [r.source, r.source_id].filter(Boolean).join(" "),
+        truncate(r.consent?.place ?? "-"),
+      ]),
+    );
   },
 };
 
@@ -211,5 +254,5 @@ The import is all or nothing, up to 20 MB. Example:
 
 export const contacts: Group = {
   summary: "Manage the contacts broadcasts and automations go to",
-  commands: { list, get, create, update, remove, "add-segment": addSegment, "remove-segment": removeSegment, import: importCsv },
+  commands: { list, get, create, update, remove, consents, "add-segment": addSegment, "remove-segment": removeSegment, import: importCsv },
 };

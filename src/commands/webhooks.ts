@@ -1,5 +1,5 @@
 import type { UpdateWebhookParams, Webhook, WebhookEventType } from "@postilon/node";
-import { list as listOf, page, pageHelp, pageOptions, str } from "../args.js";
+import { list as listOf, onOff, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Group } from "../context.js";
 import { details, listTable, truncate, when } from "../format.js";
 import { listen } from "./listen.js";
@@ -10,7 +10,10 @@ function webhookDetails(w: Webhook): string {
     ["URL", w.url],
     ["Description", w.description],
     ["Events", w.subscribed_events.join(", ")],
+    ["Batches", w.batch ? "yes" : "no"],
     ["Active", w.is_active ? "yes" : "no"],
+    ["Turned off", w.disabled_reason],
+    ["Failing since", when(w.failing_since)],
     ["Signing secret", w.signing_secret],
     ["Created", when(w.created_at)],
   ]);
@@ -46,10 +49,11 @@ const get: Command = {
 const add: Command = {
   summary: "Add a webhook endpoint",
   args: ["<url>"],
-  options: { events: { type: "string", multiple: true }, description: { type: "string" } },
+  options: { events: { type: "string", multiple: true }, description: { type: "string" }, batch: { type: "boolean" } },
   help: [
     ["--events <type>", "Event to send, such as email.bounced; repeat or separate with commas (default: all)"],
     ["--description <text>", "A note for yourself"],
+    ["--batch", "Send events in batches: an array of up to 100 in one request"],
   ],
   notes: "See the event types with: postilon webhooks events",
   async run(ctx, { values, positionals: [url] }) {
@@ -59,6 +63,7 @@ const add: Command = {
       url: url!,
       ...(description !== undefined && { description }),
       ...(events && { subscribed_events: events }),
+      ...(values.batch === true && { batch: true }),
     });
     ctx.print(w, () => `${webhookDetails(w)}\n\nVerify deliveries with the signing secret: https://postilon.com/docs/webhooks`);
   },
@@ -71,6 +76,7 @@ const update: Command = {
     url: { type: "string" },
     description: { type: "string" },
     events: { type: "string", multiple: true },
+    batch: { type: "string" },
     enable: { type: "boolean" },
     disable: { type: "boolean" },
   },
@@ -78,6 +84,7 @@ const update: Command = {
     ["--url <url>", "New URL"],
     ["--description <text>", "New description"],
     ["--events <type>", "Replace the events; repeat or separate with commas"],
+    ["--batch <on|off>", "Send events in batches: an array of up to 100 in one request"],
     ["--enable, --disable", "Turn deliveries on or off"],
   ],
   async run(ctx, { values, positionals: [id] }) {
@@ -89,9 +96,11 @@ const update: Command = {
     if (url !== undefined) params.url = url;
     if (description !== undefined) params.description = description;
     if (events) params.subscribed_events = events;
+    const batch = onOff(values, "batch");
+    if (batch !== undefined) params.batch = batch;
     if (values.enable) params.is_active = true;
     if (values.disable) params.is_active = false;
-    if (Object.keys(params).length === 0) throw new UsageError("Pass --url, --description, --events, --enable or --disable.");
+    if (Object.keys(params).length === 0) throw new UsageError("Pass --url, --description, --events, --batch, --enable or --disable.");
     const w = await ctx.client().webhooks.update(id!, params);
     ctx.print(w, () => webhookDetails(w));
   },

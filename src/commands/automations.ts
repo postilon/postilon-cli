@@ -109,8 +109,8 @@ function automationDetails(a: Automation, names: Map<string, string>): string {
     text +=
       "\n\n" +
       table(
-        ["RUNS", "RUNNING", "COMPLETED", "FAILED", "CANCELED", "SKIPPED", "QUOTA EXCEEDED", "EMAILS"],
-        [[s.runs, s.running, s.completed, s.failed, s.canceled, s.skipped, s.quota_exceeded, s.emails].map(number)],
+        ["RUNS", "RUNNING", "COMPLETED", "FAILED", "CANCELED", "SKIPPED", "QUOTA EXCEEDED", "EXITED", "EMAILS"],
+        [[s.runs, s.running, s.completed, s.failed, s.canceled, s.skipped, s.quota_exceeded, s.exited, s.emails].map(number)],
       );
   }
   return text;
@@ -202,7 +202,7 @@ const runs: Command = {
   summary: "List an automation's runs, newest first",
   args: ["<id>"],
   options: { ...pageOptions, status: { type: "string", multiple: true } },
-  help: [["--status <status>", "running, completed, failed, canceled, skipped or quota_exceeded; repeat or separate with commas"], ...pageHelp],
+  help: [["--status <status>", "running, completed, failed, canceled, skipped, quota_exceeded or exited; repeat or separate with commas"], ...pageHelp],
   async run(ctx, { values, positionals: [id] }) {
     const paging = page(values);
     const status = listOf(values, "status") as AutomationRunStatus[] | undefined;

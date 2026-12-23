@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { basename, extname, resolve } from "node:path";
 import type { SendEmailParams } from "@postilon/node";
-import { content, jsonPairs, list, pairs, str } from "../args.js";
-import { UsageError, type Command } from "../context.js";
+import { content, int, jsonPairs, list, onOff, pairs, str } from "../args.js";
+import { UsageError, type Command, type Values } from "../context.js";
 import { when } from "../format.js";
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -22,6 +22,17 @@ const CONTENT_TYPES: Record<string, string> = {
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 };
+
+/** `--digest "comments=30 minutes"`: a key and a time window. */
+function keyWindow(values: Values, name: string): { key: string; window: string } | undefined {
+  const v = str(values, name);
+  if (v === undefined) return undefined;
+  const at = v.lastIndexOf("=");
+  const key = v.slice(0, Math.max(at, 0)).trim();
+  const window = v.slice(at + 1).trim();
+  if (!key || !window) throw new UsageError(`--${name} takes key=window, such as "comments=30 minutes", not "${v}".`);
+  return { key, window };
+}
 
 export const send: Command = {
   summary: "Send an email",
@@ -43,6 +54,15 @@ export const send: Command = {
     header: { type: "string", multiple: true },
     attach: { type: "string", multiple: true },
     schedule: { type: "string" },
+    expires: { type: "string" },
+    digest: { type: "string" },
+    throttle: { type: "string" },
+    "throttle-limit": { type: "string" },
+    language: { type: "string" },
+    topic: { type: "string" },
+    "track-opens": { type: "string" },
+    "track-clicks": { type: "string" },
+    "no-store-content": { type: "boolean" },
     stream: { type: "string" },
     "idempotency-key": { type: "string" },
   },
@@ -64,6 +84,15 @@ export const send: Command = {
     ['--header <"Name: value">', "Extra header; repeat for more"],
     ["--attach <path>", "Attach a file; repeat for more"],
     ["--schedule <time>", 'Send later: an RFC 3339 time such as 2026-11-01T09:00:00Z, or "in 1 hour"'],
+    ["--expires <time>", 'Do not send it after this time, such as "in 10 minutes" for a sign-in code'],
+    ["--digest <key=window>", 'Collect emails of this kind to the person into one, such as "comments=30 minutes"'],
+    ["--throttle <key=window>", 'Send the person one email of this kind in the window, such as "low-stock=1 day"'],
+    ["--throttle-limit <n>", "With --throttle: this many instead of one"],
+    ["--language <code>", "The template's translation to use, such as id or pt-BR"],
+    ["--topic <id>", "Only to people who receive this topic"],
+    ["--track-opens <on|off>", "Instead of the domain's setting"],
+    ["--track-clicks <on|off>", "Instead of the domain's setting"],
+    ["--no-store-content", "Delete the content right after sending instead of after 30 days"],
     ["--stream <name>", "Send in this stream (default: the key's stream, else transactional)"],
     ["--idempotency-key <key>", "Send at most once for this key"],
   ],
@@ -92,8 +121,7 @@ export const send: Command = {
     const template = str(values, "template");
     if (template) params.template_id = template;
     const vars: [string, unknown][] = [...pairs(values, "var", "="), ...jsonPairs(values, "var-json")];
-    // The @postilon/node this depends on types variables as strings and numbers.
-    if (vars.length) params.variables = Object.fromEntries(vars) as SendEmailParams["variables"];
+    if (vars.length) params.variables = Object.fromEntries(vars);
     const tags = pairs(values, "tag", "=");
     if (tags.length) params.tags = tags.map(([name, value]) => ({ name, value }));
     const headers = pairs(values, "header", ":");
@@ -110,6 +138,23 @@ export const send: Command = {
     }
     const schedule = str(values, "schedule");
     if (schedule) params.scheduled_at = schedule;
+    const expires = str(values, "expires");
+    if (expires) params.expires_at = expires;
+    const digest = keyWindow(values, "digest");
+    if (digest) params.digest = digest;
+    const throttle = keyWindow(values, "throttle");
+    const limit = int(values, "throttle-limit");
+    if (limit !== undefined && !throttle) throw new UsageError("--throttle-limit needs --throttle.");
+    if (throttle) params.throttle = { ...throttle, ...(limit !== undefined && { limit }) };
+    const language = str(values, "language");
+    if (language) params.language = language;
+    const topic = str(values, "topic");
+    if (topic) params.topic_id = topic;
+    const opens = onOff(values, "track-opens");
+    const clicks = onOff(values, "track-clicks");
+    if (opens !== undefined) params.open_tracking = opens;
+    if (clicks !== undefined) params.click_tracking = clicks;
+    if (values["no-store-content"]) params.store_content = false;
     const stream = str(values, "stream");
     if (stream) params.stream = stream;
 

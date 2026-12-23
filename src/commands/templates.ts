@@ -6,6 +6,7 @@ import { pull, push } from "./template-files.js";
 
 const contentOptions: Command["options"] = {
   alias: { type: "string" },
+  folder: { type: "string" },
   subject: { type: "string", short: "s" },
   html: { type: "string" },
   "html-file": { type: "string" },
@@ -16,6 +17,7 @@ const contentOptions: Command["options"] = {
 
 const contentHelp: [string, string][] = [
   ["--alias <alias>", "Alias to send with instead of the ID, such as reset-password (\"\" removes it)"],
+  ["--folder <name>", "Folder to keep it in (\"\" takes it out)"],
   ["-s, --subject <text>", "Subject; may use {{ variables }}"],
   ["--html <html>", "HTML body"],
   ["--html-file <path>", "HTML body from a file (- for standard input)"],
@@ -36,8 +38,7 @@ function variables(values: Values): CreateTemplateParams["variables"] {
     if (!key || rest.length || (type !== "string" && type !== "number" && type !== "list") || (type === "list" && eq >= 0)) {
       throw new UsageError(`--variable takes key, key:type or key:type=fallback with type string or number, or key:list, not "${text}".`);
     }
-    // The @postilon/node this depends on has no list type yet.
-    if (eq < 0) return { key, type: type as TemplateVariable["type"], fallback_value: null };
+    if (eq < 0) return { key, type, fallback_value: null };
     const fallback = text.slice(eq + 1);
     if (type === "string") return { key, type, fallback_value: fallback };
     if (!/^-?\d+(\.\d+)?$/.test(fallback.trim())) throw new UsageError(`The fallback of the number variable ${key} must be a number, not "${fallback}".`);
@@ -45,13 +46,12 @@ function variables(values: Values): CreateTemplateParams["variables"] {
   });
 }
 
-/** The API's template fields; `alias` is newer than the @postilon/node this depends on. */
-type TemplateFields = Partial<CreateTemplateParams> & { alias?: string };
-
-async function templateParams(ctx: Context, values: Values): Promise<TemplateFields> {
-  const params: TemplateFields = {};
+async function templateParams(ctx: Context, values: Values): Promise<Partial<CreateTemplateParams>> {
+  const params: Partial<CreateTemplateParams> = {};
   const alias = str(values, "alias");
   if (alias !== undefined) params.alias = alias;
+  const folder = str(values, "folder");
+  if (folder !== undefined) params.folder = folder;
   const subject = str(values, "subject");
   const html = await content(ctx, values, "html");
   const text = await content(ctx, values, "text");
@@ -78,11 +78,12 @@ function variableList(vars: TemplateVariable[] | undefined): string | undefined 
     .join(", ");
 }
 
-function templateDetails(t: Template & { alias?: string | null }): string {
+function templateDetails(t: Template): string {
   let text = details([
     ["ID", t.id],
     ["Name", t.name],
     ["Alias", t.alias],
+    ["Folder", t.folder],
     ["Status", templateStatus(t)],
     ["Published", when(t.published_at)],
     ["Subject", t.subject_template],
@@ -97,15 +98,16 @@ function templateDetails(t: Template & { alias?: string | null }): string {
 
 const list: Command = {
   summary: "List templates",
-  options: pageOptions,
-  help: pageHelp,
+  options: { ...pageOptions, folder: { type: "string" } },
+  help: [["--folder <name>", "Only the templates in this folder"], ...pageHelp],
   async run(ctx, { values }) {
     const paging = page(values);
-    const templates = await ctx.client().templates.list(paging);
+    const templates = await ctx.client().templates.list({ ...paging, folder: str(values, "folder") });
     ctx.print(templates, () =>
-      listTable(templates, paging.offset ?? 0, "templates", ["ID", "NAME", "STATUS", "SUBJECT", "UPDATED"], (t) => [
+      listTable(templates, paging.offset ?? 0, "templates", ["ID", "NAME", "FOLDER", "STATUS", "SUBJECT", "UPDATED"], (t) => [
         t.id,
         truncate(t.name, 32),
+        t.folder ?? "-",
         templateStatus(t),
         truncate(t.subject_template),
         when(t.updated_at),
@@ -152,7 +154,7 @@ const update: Command = {
       if (params.variables) throw new UsageError("Use --variable or --no-variables, not both.");
       params.variables = [];
     }
-    if (Object.keys(params).length === 0) throw new UsageError("Pass at least one of --name, --alias, --subject, --html, --text, --variable, --no-variables.");
+    if (Object.keys(params).length === 0) throw new UsageError("Pass at least one of --name, --alias, --folder, --subject, --html, --text, --variable, --no-variables.");
     const t = await ctx.client().templates.update(id!, params);
     ctx.print(t, () => templateDetails(t));
   },
