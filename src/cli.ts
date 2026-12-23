@@ -144,7 +144,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     const expected = cmd.args ?? [];
     if (parsed.positionals.length < expected.length) throw new UsageError(`Missing ${expected.slice(parsed.positionals.length).join(" ")}.`);
-    if (parsed.positionals.length > expected.length) throw new UsageError(`Unexpected argument "${parsed.positionals[expected.length]}".`);
+    const many = expected.at(-1)?.endsWith("...");
+    if (!many && parsed.positionals.length > expected.length) throw new UsageError(`Unexpected argument "${parsed.positionals[expected.length]}".`);
 
     await cmd.run(new Context(io, parsed.values.json === true), parsed);
     return 0;

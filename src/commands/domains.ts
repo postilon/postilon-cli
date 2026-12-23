@@ -1,5 +1,5 @@
 import type { CreateDomainParams, DnsRecord, Domain, TrackingDomain, UpdateDomainParams } from "@postilon/node";
-import { find, onOff, page, pageHelp, pageOptions, str } from "../args.js";
+import { find, int, onOff, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Context, type Group, type Values } from "../context.js";
 import { details, listTable, table, when } from "../format.js";
 
@@ -209,4 +209,25 @@ const tracking: Group = {
   commands: { get: trackingGet, set: trackingSet, verify: trackingVerify, remove: trackingRemove },
 };
 
-export const domains: Group = { summary: "Add, verify and manage sending domains", commands: { list, get, add, verify, update, remove, tracking } };
+const dmarc: Command = {
+  summary: "Show who sends in a domain's name, from its DMARC reports",
+  args: ["<domain>"],
+  options: { days: { type: "string" } },
+  help: [["--days <n>", "7, 30 or 90 (default 30)"]],
+  async run(ctx, { values, positionals: [domain] }) {
+    const r = await ctx.client().domains.getDmarcReport(await domainId(ctx, domain!), { days: int(values, "days") as 7 | 30 | 90 | undefined });
+    ctx.print(r, () => {
+      const text = details([
+        ["Record", r.record || "none"],
+        ["Reports to Postilon", r.reporting ? "yes" : "no"],
+        ...(r.reporting ? [] : [["Record to set", `${r.host} TXT ${r.suggested_record}`] as [string, string]]),
+        ["Reports", `${r.reports} in ${r.days} days${r.reporters.length ? `, from ${r.reporters.join(", ")}` : ""}`],
+        ["Messages", `${r.messages}, ${r.passed} passed DMARC`],
+      ]);
+      if (!r.sources.length) return text;
+      return text + "\n\n" + table(["SENDER", "IPS", "MESSAGES", "PASSED", "SPF", "DKIM"], r.sources.map((x) => [x.name, x.ips, x.messages, x.passed, x.spf, x.dkim].map(String)));
+    });
+  },
+};
+
+export const domains: Group = { summary: "Add, verify and manage sending domains", commands: { list, get, add, verify, update, remove, dmarc, tracking } };

@@ -33,7 +33,7 @@ export interface Args {
 export interface Command {
   /** One line for the command list. */
   summary: string;
-  /** Positional arguments, all required, such as `["<id>"]`. */
+  /** Positional arguments, all required, such as `["<id>"]`; the last may be a list, `["<email>..."]`. */
   args?: string[];
   options?: Record<string, { type: "string" | "boolean"; short?: string; multiple?: boolean }>;
   /** `[flags, description]` per option, for `--help`. */

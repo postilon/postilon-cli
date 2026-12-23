@@ -14,6 +14,8 @@ const list: Command = {
     tag: { type: "string" },
     template: { type: "string" },
     days: { type: "string" },
+    from: { type: "string" },
+    to: { type: "string" },
   },
   help: [
     ["--status <status>", "Only this status, such as bounced"],
@@ -23,6 +25,8 @@ const list: Command = {
     ["--tag <name:value>", "Only emails with this tag, such as category:receipt, or a name for all its values"],
     ["--template <id>", "Only emails sent with this template (tmpl_…)"],
     ["--days <n>", "Only the last n days"],
+    ["--from <date>", "Only from this day on, as YYYY-MM-DD in your time zone"],
+    ["--to <date>", "Only up to this day, included"],
     ...pageHelp,
   ],
   async run(ctx, { values }) {
@@ -38,6 +42,11 @@ const list: Command = {
       tag: str(values, "tag"),
       template_id: str(values, "template"),
       days: int(values, "days"),
+      ...((values.from !== undefined || values.to !== undefined) && {
+        from: str(values, "from"),
+        to: str(values, "to"),
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }),
     });
     ctx.print(emails, () =>
       listTable(emails, paging.offset ?? 0, "emails", ["ID", "STATUS", "TO", "SUBJECT", "CREATED"], (e) => [
@@ -148,7 +157,25 @@ const check: Command = {
   },
 };
 
+const validate: Command = {
+  summary: "Tell whether mail to addresses is likely to arrive",
+  args: ["<email>..."],
+  notes: "Up to 100 addresses at once. Nothing is sent. An address costs 40 credits and needs a paid plan; with a test key it is free and simulated.\nExits with 1 when an address is undeliverable.",
+  async run(ctx, { positionals: emails }) {
+    if (emails.length > 1) {
+      const res = await ctx.client().emails.validateBatch(emails);
+      ctx.print(res, () => `${table(["ADDRESS", "RESULT", "REASON"], res.data.map((v) => [v.email, v.result, v.reason ?? "-"]))}\n\nCredits used: ${res.credits_used}`);
+      const bad = res.data.filter((v) => v.result === "undeliverable").length;
+      if (bad) throw new Error(`${bad} of ${res.data.length} addresses ${bad === 1 ? "is" : "are"} undeliverable.`);
+      return;
+    }
+    const v = await ctx.client().emails.validate(emails[0]!);
+    ctx.print(v, () => details([["Address", v.email], ["Result", v.result], ["Reason", v.reason], ["Credits used", v.credits_used]]));
+    if (v.result === "undeliverable") throw new Error("The address is undeliverable.");
+  },
+};
+
 export const emails: Group = {
-  summary: "List, show, check, reschedule and cancel emails",
-  commands: { list, get, check, reschedule, cancel },
+  summary: "List, show, check, reschedule and cancel emails, and validate addresses",
+  commands: { list, get, check, validate, reschedule, cancel },
 };

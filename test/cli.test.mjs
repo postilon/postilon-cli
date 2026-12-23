@@ -292,6 +292,45 @@ describe("emails", () => {
     assert.equal((await cli(["emails", "check"])).code, 2);
   });
 
+  it("validates an address, and exits with 1 when it is undeliverable", async () => {
+    let found = { object: "email_validation", email: "ann@acme.com", result: "risky", reason: "disposable", checks: null, credits_used: 40 };
+    const calls = mockFetch(() => json(200, found));
+    const risky = await cli(["emails", "validate", "ann@acme.com"]);
+    assert.deepEqual([calls[0].method, calls[0].path, calls[0].body], ["POST", "/v1/emails/validate", { email: "ann@acme.com" }]);
+    assert.equal(risky.code, 0);
+    assert.match(risky.stdout, /Result +risky\nReason +disposable\nCredits used +40/);
+    found = { ...found, result: "undeliverable", reason: "mailbox_not_found" };
+    assert.equal((await cli(["emails", "validate", "ann@acme.com"])).code, 1);
+    assert.equal((await cli(["emails", "validate"])).code, 2);
+  });
+
+  it("validates several addresses in one request", async () => {
+    const item = (email, result, reason) => ({ object: "email_validation", email, result, reason, checks: null, credits_used: 40 });
+    const calls = mockFetch(() => json(200, { object: "list", data: [item("ann@acme.com", "deliverable", null), item("bob@acme.com", "undeliverable", "mailbox_not_found")], credits_used: 80 }));
+    const res = await cli(["emails", "validate", "ann@acme.com", "bob@acme.com"]);
+    assert.deepEqual([calls[0].path, calls[0].body], ["/v1/emails/validate/batch", { emails: ["ann@acme.com", "bob@acme.com"] }]);
+    assert.match(res.stdout, /ann@acme\.com +deliverable +-\nbob@acme\.com +undeliverable +mailbox_not_found\n\nCredits used: 80/);
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /1 of 2 addresses is undeliverable/);
+  });
+
+  it("lists emails between two days in the local time zone", async () => {
+    const calls = mockFetch(() => json(200, { object: "list", data: [], count: 0, total: 0, has_more: false }));
+    assert.equal((await cli(["emails", "list", "--from", "2026-12-01", "--to", "2026-12-10"])).code, 0);
+    const { from, to, tz } = calls[0].query;
+    assert.deepEqual([calls[0].path, from, to, tz], ["/v1/emails", "2026-12-01", "2026-12-10", Intl.DateTimeFormat().resolvedOptions().timeZone]);
+  });
+
+  it("shows who sends in a domain's name", async () => {
+    const calls = mockFetch(() =>
+      json(200, { host: "_dmarc.acme.com", record: "", policy: "", reporting: false, suggested_record: "v=DMARC1; p=none", days: 7, reports: 1, reporters: ["google.com"], first_report_at: null, last_report_at: null, messages: 10, passed: 9, sources: [{ name: "Postilon", postilon: true, ips: 1, messages: 10, passed: 9, dkim: 9, spf: 8, quarantined: 0, rejected: 0 }] }),
+    );
+    const res = await cli(["domains", "dmarc", "dom_1", "--days", "7"]);
+    assert.deepEqual([calls[0].path, calls[0].query], ["/v1/domains/dom_1/dmarc", { days: "7" }]);
+    assert.match(res.stdout, /_dmarc\.acme\.com TXT v=DMARC1; p=none/);
+    assert.match(res.stdout, /Postilon +1 +10 +9 +8 +9/);
+  });
+
   it("rejects a non-numeric --limit", async () => {
     mockFetch();
     assert.equal((await cli(["emails", "list", "--limit", "ten"])).code, 2);
@@ -857,6 +896,9 @@ describe("suppressions, API keys and credits", () => {
   it("shows credits and turns API errors into a message", async () => {
     mockFetch(() => json(200, { credit_balance: 12345, next_expiry: null, live_sent_24h: 7 }));
     assert.match((await cli(["credits"])).stdout, /Balance +12,345 credits/);
+    const plan = { id: "pro_30k", emails: 30000, used: 1200, resets_at: "2027-01-15T00:00:00Z" };
+    mockFetch(() => json(200, { plan, credit_balance: 0, next_expiry: null, live_sent_24h: 7 }));
+    assert.match((await cli(["credits"])).stdout, /Plan +pro_30k\n *Emails used +1,200 of 30,000, until 2027-01-15/);
 
     mockFetch(() => json(403, { error: { code: "insufficient_scope", message: "This key can only send email." } }));
     const res = await cli(["credits"]);

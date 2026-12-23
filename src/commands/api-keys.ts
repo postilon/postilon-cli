@@ -144,15 +144,16 @@ const remove: Command = {
 export const apiKeys: Group = { summary: "Manage API keys (needs a full-access key)", commands: { list, create, pause, resume, revoke, remove } };
 
 export const credits: Command = {
-  summary: "Show the credit balance",
+  summary: "Show the plan and the credit balance",
   async run(ctx) {
     const c = await ctx.client().credits.get();
     ctx.print(c, () =>
       details([
+        ...(c.plan ? [["Plan", c.plan.id], ["Emails used", `${number(c.plan.used)} of ${number(c.plan.emails)}${c.plan.resets_at ? `, until ${when(c.plan.resets_at).slice(0, 10)}` : ""}`]] as [string, string][] : []),
         ["Balance", `${number(c.credit_balance)} credits`],
         ["Next expiry", c.next_expiry ? `${number(c.next_expiry.credits)} credits on ${when(c.next_expiry.at).slice(0, 10)}` : "none"],
         ["Live sent (24h)", number(c.live_sent_24h)],
-      ]) + "\n\nBuy credits in the dashboard under Settings → Billing.",
+      ]) + "\n\nChange the plan or buy credits in the dashboard under Settings → Billing.",
     );
   },
 };

@@ -22,7 +22,7 @@ Paste an API key from the dashboard (**API Keys**). The CLI checks the key, then
 
 `POSTILON_API_KEY` takes precedence over the saved key, which suits CI. `postilon whoami` shows the key in use, and `postilon logout` deletes the saved one. `POSTILON_API_URL` (or `postilon login --api-url`) points the CLI at another API, such as a local server.
 
-Use a `ps_test_…` key to try things out. Test emails are accepted and reported but never delivered, and they use no credits.
+Use a `ps_test_…` key to try things out. Test emails are accepted and reported but never delivered, and they do not count toward your plan.
 
 ## Send an email
 
@@ -71,8 +71,8 @@ postilon automations retry aut_… run_…
 | --- | --- |
 | `login`, `logout`, `whoami` | Save, remove and show the API key |
 | `send` | Send an email |
-| `emails` | `list`, `get <id>`, `check --html-file <path>` (find broken links and other problems before sending), `reschedule <id> <time>`, `cancel <id>` |
-| `domains` | `list`, `get`, `add <name>`, `verify`, `update`, `remove` (take a name such as `acme.com` or a `dom_…` ID) |
+| `emails` | `list`, `get <id>`, `check --html-file <path>` (find broken links and other problems before sending), `validate <email>...` (whether mail to an address is likely to arrive, up to 100 at once; 40 credits each), `reschedule <id> <time>`, `cancel <id>` |
+| `domains` | `list`, `get`, `add <name>`, `verify`, `update`, `remove`, `dmarc` (who sends in the domain's name) (take a name such as `acme.com` or a `dom_…` ID) |
 | `domains tracking` | `get <domain>`, `set <domain> <subdomain>`, `verify <domain>`, `remove <domain>` |
 | `inbound` | `list`, `get <id>`, `raw <id>`, `attachment <id> <index>` |
 | `forwarding` | `list`, `add <address> --to <address>`, `enable <id>`, `disable <id>`, `remove <id>` |
@@ -89,7 +89,7 @@ postilon automations retry aut_… run_…
 | `automations` | `list`, `get`, `activate`, `pause`, `runs <id>`, `retry <id> <run-id>`, `test-step <id> <step-key> --to <address>` |
 | `events` | `send --event <name> --email <address>`, `list` |
 | `api-keys` | `list`, `create <name>` (`--permissions emails=write,domains=read` for a key that can use only those parts of the API), `pause <id>`, `resume <id>`, `revoke <id>`, `remove <id>` |
-| `credits` | Show the credit balance |
+| `credits` | Show the plan and the credit balance |
 
 `postilon <command> --help` lists each command's options.
 

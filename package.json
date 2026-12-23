@@ -1,6 +1,6 @@
 {
   "name": "@postilon/cli",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "description": "Command-line tool for the Postilon transactional email API",
   "license": "MIT",
   "type": "module",
@@ -37,7 +37,7 @@
     "cli"
   ],
   "dependencies": {
-    "@postilon/node": "^1.15.0"
+    "@postilon/node": "^1.17.0"
   },
   "devDependencies": {
     "@types/node": "^18.19.130",
