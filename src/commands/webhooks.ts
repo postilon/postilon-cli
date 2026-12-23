@@ -2,6 +2,7 @@ import type { UpdateWebhookParams, Webhook, WebhookEventType } from "@postilon/n
 import { list as listOf, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Group } from "../context.js";
 import { details, listTable, truncate, when } from "../format.js";
+import { listen } from "./listen.js";
 
 function webhookDetails(w: Webhook): string {
   return details([
@@ -153,5 +154,5 @@ const replay: Command = {
 
 export const webhooks: Group = {
   summary: "Manage webhook endpoints and deliveries",
-  commands: { list, get, add, update, remove, test, events, deliveries, replay },
+  commands: { list, get, add, update, remove, test, events, deliveries, replay, listen },
 };

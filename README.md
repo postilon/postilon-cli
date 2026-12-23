@@ -76,7 +76,7 @@ postilon automations retry aut_… run_…
 | `domains tracking` | `get <domain>`, `set <domain> <subdomain>`, `verify <domain>`, `remove <domain>` |
 | `inbound` | `list`, `get <id>`, `raw <id>`, `attachment <id> <index>` |
 | `inboxes` | `list`, `create <address>`, `remove <inbox>`, `threads <inbox>`, `thread <inbox> <thread-id>`, `reply <inbox> <thread-id>` |
-| `webhooks` | `list`, `get`, `add <url>`, `update`, `remove`, `test`, `events`, `deliveries`, `replay <delivery-id>` |
+| `webhooks` | `list`, `get`, `add <url>`, `update`, `remove`, `test`, `events`, `deliveries`, `replay <delivery-id>`, `listen <url>` (events to a server on your computer) |
 | `templates` | `list`, `get`, `create <name>`, `update`, `publish <id>`, `duplicate <id>`, `remove`, `pull`, `push` |
 | `suppressions` | `list`, `add <address>`, `remove <address>` |
 | `streams` | `list`, `create <name> [--description <text>]`, `remove <name>` |
@@ -86,7 +86,7 @@ postilon automations retry aut_… run_…
 | `broadcasts` | `list`, `get`, `create`, `send <id> [--at <time>]`, `test <id> --to <address>`, `cancel`, `recipients` |
 | `automations` | `list`, `get`, `activate`, `pause`, `runs <id>`, `retry <id> <run-id>`, `test-step <id> <step-key> --to <address>` |
 | `events` | `send --event <name> --email <address>`, `list` |
-| `api-keys` | `list`, `create <name>`, `revoke <id>`, `remove <id>` |
+| `api-keys` | `list`, `create <name>` (`--permissions emails=write,domains=read` for a key that can use only those parts of the API), `pause <id>`, `resume <id>`, `revoke <id>`, `remove <id>` |
 | `credits` | Show the credit balance |
 
 `postilon <command> --help` lists each command's options.

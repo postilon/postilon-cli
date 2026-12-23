@@ -1,7 +1,18 @@
 import type { CreateDomainParams, DnsRecord, Domain, TrackingDomain, UpdateDomainParams } from "@postilon/node";
 import { find, onOff, page, pageHelp, pageOptions, str } from "../args.js";
-import { UsageError, type Command, type Context, type Group } from "../context.js";
+import { UsageError, type Command, type Context, type Group, type Values } from "../context.js";
 import { details, listTable, table, when } from "../format.js";
+
+// The tls setting is newer than the @postilon/node this depends on.
+type Tls = { tls?: "opportunistic" | "enforced" };
+
+const tlsHelp: [string, string] = ["--tls <opportunistic|enforced>", "enforced: never deliver to servers without TLS (default opportunistic)"];
+
+function tlsOption(values: Values): Tls["tls"] {
+  const v = str(values, "tls");
+  if (v !== undefined && v !== "opportunistic" && v !== "enforced") throw new UsageError("--tls takes opportunistic or enforced.");
+  return v;
+}
 
 /** A `dom_…` ID as is, or the ID of the domain with that name. */
 export async function domainId(ctx: Context, nameOrId: string): Promise<string> {
@@ -29,6 +40,7 @@ function domainDetails(d: Domain): string {
       ["Status", d.status],
       ["Open tracking", d.open_tracking_enabled ? "on" : "off"],
       ["Click tracking", d.click_tracking_enabled ? "on" : "off"],
+      ["TLS", (d as Domain & Tls).tls],
       ["Inbound domain", d.inbound_domain || "off"],
       ["Verified", when(d.verified_at)],
       ["Created", when(d.created_at)],
@@ -70,13 +82,15 @@ const get: Command = {
 const add: Command = {
   summary: "Add a domain to send from",
   args: ["<name>"],
-  options: { "return-path": { type: "string" } },
-  help: [["--return-path <subdomain>", "Subdomain of the return path, such as send (default bounces); fixed once added"]],
+  options: { "return-path": { type: "string" }, tls: { type: "string" } },
+  help: [["--return-path <subdomain>", "Subdomain of the return path, such as send (default bounces); fixed once added"], tlsHelp],
   async run(ctx, { values, positionals: [name] }) {
     // custom_return_path is newer than the @postilon/node this depends on.
-    const params: CreateDomainParams & { custom_return_path?: string } = { domain_name: name! };
+    const params: CreateDomainParams & { custom_return_path?: string } & Tls = { domain_name: name! };
     const returnPath = str(values, "return-path");
     if (returnPath) params.custom_return_path = returnPath;
+    const tls = tlsOption(values);
+    if (tls) params.tls = tls;
     const d = await ctx.client().domains.create(params);
     ctx.print(d, () => `${domainDetails(d)}\n\nAdd these records at your DNS provider, then run: postilon domains verify ${d.domain_name}`);
   },
@@ -97,27 +111,31 @@ const verify: Command = {
 };
 
 const update: Command = {
-  summary: "Change tracking or inbound email for a domain",
+  summary: "Change tracking, TLS or inbound email for a domain",
   args: ["<domain>"],
   options: {
     "open-tracking": { type: "string" },
     "click-tracking": { type: "string" },
+    tls: { type: "string" },
     "inbound-domain": { type: "string" },
   },
   help: [
     ["--open-tracking <on|off>", "Track opens"],
     ["--click-tracking <on|off>", "Track clicks"],
+    tlsHelp,
     ["--inbound-domain <name>", 'Receive email on this domain or a subdomain; "" turns inbound off'],
   ],
   async run(ctx, { values, positionals: [domain] }) {
-    const params: UpdateDomainParams = {};
+    const params: UpdateDomainParams & Tls = {};
     const open = onOff(values, "open-tracking");
     const click = onOff(values, "click-tracking");
+    const tls = tlsOption(values);
     const inbound = str(values, "inbound-domain");
     if (open !== undefined) params.open_tracking_enabled = open;
     if (click !== undefined) params.click_tracking_enabled = click;
+    if (tls) params.tls = tls;
     if (inbound !== undefined) params.inbound_domain = inbound;
-    if (Object.keys(params).length === 0) throw new UsageError("Pass --open-tracking, --click-tracking or --inbound-domain.");
+    if (Object.keys(params).length === 0) throw new UsageError("Pass --open-tracking, --click-tracking, --tls or --inbound-domain.");
     const d = await ctx.client().domains.update(await domainId(ctx, domain!), params);
     ctx.print(d, () => domainDetails(d));
   },

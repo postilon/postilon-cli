@@ -58,6 +58,7 @@ const io: Io = {
   stdinIsTTY: Boolean(stdin.isTTY),
   readStdin,
   promptSecret,
+  onInterrupt: (stop) => void process.once("SIGINT", stop),
 };
 
 process.exitCode = await run(process.argv.slice(2), io);

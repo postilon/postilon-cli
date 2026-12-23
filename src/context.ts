@@ -1,4 +1,4 @@
-import { Postilon } from "@postilon/node";
+import { Postilon, PostilonError } from "@postilon/node";
 import { configPath, readConfig } from "./config.js";
 
 export const DEFAULT_API_URL = "https://api.postilon.com";
@@ -16,6 +16,8 @@ export interface Io {
   readStdin(): Promise<string>;
   /** Asks for a value without echoing it. */
   promptSecret(question: string): Promise<string>;
+  /** Calls `stop` when the person presses Ctrl+C, instead of ending the process. */
+  onInterrupt(stop: () => void): void;
 }
 
 /** A mistake in the command line itself: exits with 2 and points at `--help`. */
@@ -82,10 +84,28 @@ export class Context {
     return (this.io.env.POSTILON_API_URL || readConfig(this.io.env).api_url || DEFAULT_API_URL).replace(/\/+$/, "");
   }
 
-  private requireKey(): string {
+  requireKey(): string {
     const key = this.key();
     if (!key) throw new Error("No API key. Run `postilon login`, or set POSTILON_API_KEY.");
     return key.value;
+  }
+
+  /** A request the Node SDK has no method for. */
+  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const res = await fetch(this.apiUrl() + path, {
+      method,
+      headers: { Authorization: `Bearer ${this.requireKey()}`, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    if (res.ok) return JSON.parse(text) as T;
+    let error: { code?: string; message?: string } | undefined;
+    try {
+      error = (JSON.parse(text) as { error?: typeof error }).error;
+    } catch {
+      // Not JSON, such as a proxy's error page.
+    }
+    throw new PostilonError(res.status, error?.code ?? "http_error", error?.message ?? `HTTP ${res.status}`);
   }
 
   client(): Postilon {

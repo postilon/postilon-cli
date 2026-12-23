@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { verifyWebhookSignature } from "@postilon/node";
 import { run } from "../dist/cli.js";
 
 const KEY = "ps_test_abc123def456";
@@ -44,7 +45,7 @@ function json(status, body) {
 const page = (data, extra = {}) => ({ object: "list", data, count: data.length, total: data.length, has_more: false, ...extra });
 
 /** Runs `postilon <argv>`; `env` defaults to a test key and the temporary config folder. */
-async function cli(argv, { env = { POSTILON_API_KEY: KEY }, stdin = "", stdinIsTTY = false, secret = "" } = {}) {
+async function cli(argv, { env = { POSTILON_API_KEY: KEY }, stdin = "", stdinIsTTY = false, secret = "", onInterrupt = () => {} } = {}) {
   let stdout = "";
   let stderr = "";
   const code = await run(argv, {
@@ -55,6 +56,7 @@ async function cli(argv, { env = { POSTILON_API_KEY: KEY }, stdin = "", stdinIsT
     stdinIsTTY,
     readStdin: async () => stdin,
     promptSecret: async () => secret,
+    onInterrupt,
   });
   return { code, stdout, stderr };
 }
@@ -124,6 +126,13 @@ describe("API key", () => {
 
     assert.equal((await cli(["login"], { env: {}, stdin: "hunter2" })).code, 2);
     assert.equal(calls.length, 1);
+  });
+
+  it("login saves a key whose permissions leave out emails", async () => {
+    mockFetch(() => json(403, { error: { code: "insufficient_scope", message: "This API key has no access to emails." } }));
+    const res = await cli(["login"], { env: {}, stdin: KEY });
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(existsSync(join(dir, "postilon", "config.json")), true);
   });
 
   it("does not save a key the API refuses", async () => {
@@ -512,6 +521,20 @@ describe("domains", () => {
     assert.equal((await cli(["domains", "update", "dom_1"])).code, 2);
     assert.equal((await cli(["domains", "update", "dom_1", "--click-tracking", "yes"])).code, 2);
   });
+
+  it("sets TLS when adding and updating, and shows it", async () => {
+    const calls = mockFetch(() => json(200, { ...domain, tls: "enforced" }));
+    const added = await cli(["domains", "add", "acme.com", "--tls", "enforced"]);
+    assert.equal(added.code, 0, added.stderr);
+    assert.deepEqual(calls[0].body, { domain_name: "acme.com", tls: "enforced" });
+    assert.match(added.stdout, /TLS +enforced/);
+    assert.equal((await cli(["domains", "update", "dom_1", "--tls", "opportunistic"])).code, 0);
+    assert.deepEqual([calls[1].method, calls[1].path, calls[1].body], ["PATCH", "/v1/domains/dom_1", { tls: "opportunistic" }]);
+    const wrong = await cli(["domains", "update", "dom_1", "--tls", "on"]);
+    assert.equal(wrong.code, 2);
+    assert.match(wrong.stderr, /--tls takes opportunistic or enforced/);
+    assert.equal(calls.length, 2);
+  });
 });
 
 describe("inbound", () => {
@@ -559,6 +582,61 @@ describe("webhooks", () => {
     const res = await cli(["webhooks", "deliveries", "--webhook", "wh_1"]);
     assert.equal(calls[1].query.webhook_id, "wh_1");
     assert.equal(res.stdout, "No deliveries.\n");
+  });
+});
+
+describe("webhooks listen", () => {
+  const payload = JSON.stringify({ id: "evt_1", type: "email.delivered", data: { email_id: "msg_1" } });
+
+  it("sends signed events to the local server until Ctrl+C", async () => {
+    let stop;
+    const sent = [];
+    const answers = [[{ type: "email.delivered", payload }, { type: "email.opened", payload }], []];
+    const calls = [];
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.host === "localhost:3000") {
+        sent.push({ url: url.href, body: init.body, headers: new Headers(init.headers) });
+        if (sent.length === 2) throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+        return new Response("ok", { status: 202 });
+      }
+      calls.push([init.method, url.pathname, init.body && JSON.parse(init.body)]);
+      if (url.pathname.endsWith("/events")) {
+        const data = answers.shift();
+        if (data.length === 0) stop();
+        return json(200, { object: "list", data });
+      }
+      return json(200, { id: "whl_1" });
+    };
+    const listen = (...extra) => cli(["webhooks", "listen", "localhost:3000/hook", ...extra], { onInterrupt: (fn) => (stop = fn) });
+    const res = await listen("--events", "email.delivered,email.opened");
+    assert.equal(res.code, 0, res.stderr);
+    assert.deepEqual(calls, [
+      ["POST", "/v1/webhooks/listeners", { subscribed_events: ["email.delivered", "email.opened"] }],
+      ["POST", "/v1/webhooks/listeners/whl_1/events", undefined],
+      ["POST", "/v1/webhooks/listeners/whl_1/events", undefined],
+      ["DELETE", "/v1/webhooks/listeners/whl_1", undefined],
+    ]);
+    const secret = res.stderr.match(/Signing secret: (whsec_\w+)/)[1];
+    assert.ok(!secret.includes(KEY));
+    assert.equal(sent[0].url, "http://localhost:3000/hook");
+    assert.equal(sent[0].body, payload);
+    assert.equal(sent[0].headers.get("X-Postilon-Event"), "email.delivered");
+    assert.ok(verifyWebhookSignature(payload, sent[0].headers.get("X-Postilon-Signature"), secret));
+    assert.match(res.stdout, /email\.delivered  evt_1  202 \(\d+ ms\)\n.*email\.opened  evt_1  failed: ECONNREFUSED\n$/);
+
+    answers.push([{ type: "email.delivered", payload }], []);
+    const own = await listen("--secret", "whsec_mine", "--json");
+    assert.ok(verifyWebhookSignature(payload, sent[2].headers.get("X-Postilon-Signature"), "whsec_mine"));
+    assert.equal(JSON.parse(own.stdout).status, 202);
+  });
+
+  it("stops when the key is refused and refuses a target that is not a URL", async () => {
+    mockFetch(() => json(403, { error: { code: "insufficient_scope", message: "No access." } }));
+    const res = await cli(["webhooks", "listen", "localhost:3000"]);
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /No access\. \(insufficient_scope, HTTP 403\)/);
+    assert.equal((await cli(["webhooks", "listen", "http://"])).code, 2);
   });
 });
 
@@ -617,6 +695,44 @@ describe("suppressions, API keys and credits", () => {
     assert.deepEqual(calls[0].body, { name: "CI", environment: "test", scope: "sending_access", expires_in_days: 30 });
     assert.match(res.stdout, /ps_test_new/);
     assert.equal((await cli(["api-keys", "create", "CI", "--scope", "everything"])).code, 2);
+  });
+
+  it("creates an API key with its own permissions and lists them", async () => {
+    const permissions = { emails: "write", domains: "read", analytics: "read" };
+    const key = { id: "key_2", name: "Reporting", environment: "live", key_prefix: "ps_live_ab", scope: "custom", permissions };
+    const calls = mockFetch((c) => (c.method === "GET" ? json(200, page([key])) : json(201, { api_key: key, token: "ps_live_new" })));
+    const res = await cli(["api-keys", "create", "Reporting", "--permissions", "emails=write, domains=read", "--permissions", "analytics=read"]);
+    assert.equal(res.code, 0, res.stderr);
+    assert.deepEqual(calls[0].body, { name: "Reporting", scope: "custom", permissions });
+    assert.match(res.stdout, /Permissions +emails: write, domains: read, analytics: read/);
+    assert.match((await cli(["api-keys", "list"])).stdout, /custom \(emails: write, domains: read, analytics: read\)/);
+
+    const sent = calls.length;
+    for (const args of [
+      ["--permissions", "emails"],
+      ["--permissions", "emails=all"],
+      ["--permissions", ""],
+      ["--permissions", "emails=read,emails=write"],
+      ["--permissions", "emails=read", "--scope", "full_access"],
+      ["--scope", "custom"],
+    ]) {
+      assert.equal((await cli(["api-keys", "create", "Reporting", ...args])).code, 2, args.join(" "));
+    }
+    assert.equal(calls.length, sent);
+  });
+
+  it("pauses and resumes an API key, and says when it cannot", async () => {
+    let status = "paused";
+    const calls = mockFetch(() => json(200, { id: "key_1", name: "CI", status }));
+    assert.match((await cli(["api-keys", "pause", "key_1"])).stdout, /^Paused CI \(key_1\)\. .*postilon api-keys resume key_1\n$/);
+    assert.deepEqual([calls[0].method, calls[0].path], ["POST", "/v1/api-keys/key_1/pause"]);
+    status = "active";
+    assert.equal((await cli(["api-keys", "resume", "key_1"])).stdout, "CI (key_1) is active.\n");
+    assert.deepEqual([calls[1].method, calls[1].path], ["POST", "/v1/api-keys/key_1/resume"]);
+    status = "revoked";
+    assert.equal((await cli(["api-keys", "pause", "key_1"])).stdout, "CI (key_1) is already revoked.\n");
+    assert.equal((await cli(["api-keys", "resume", "key_1"])).stdout, "CI (key_1) is revoked, so it cannot be resumed.\n");
+    assert.equal((await cli(["api-keys", "pause"])).code, 2);
   });
 
   it("shows credits and turns API errors into a message", async () => {
@@ -812,6 +928,14 @@ describe("broadcasts", () => {
     assert.match((await cli(["broadcasts", "list"])).stdout, /bc_1 +December news +draft \(not sent: card_required\)/);
     const got = await cli(["broadcasts", "get", "bc_1"]);
     assert.match(got.stdout, /Not sent +no card on file/);
+  });
+
+  it("tells how many opens the email app made by itself", async () => {
+    const stats = { delivered: 9, opened: 3, clicked: 1, bounced: 0, complained: 0, unsubscribed: 0, failed: 0, canceled: 0 };
+    mockFetch(() => json(200, { ...broadcast, status: "sent", stats: { ...stats, machine_opened: 2 } }));
+    assert.match((await cli(["broadcasts", "get", "bc_1"])).stdout, /2 of the 3 opened were only loaded by the email app/);
+    mockFetch(() => json(200, { ...broadcast, status: "sent", stats: { ...stats, machine_opened: 0 } }));
+    assert.doesNotMatch((await cli(["broadcasts", "get", "bc_1"])).stdout, /email app/);
   });
 
   it("sends, tests, cancels and lists recipients", async () => {

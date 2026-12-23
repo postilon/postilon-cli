@@ -1,4 +1,4 @@
-import { Postilon } from "@postilon/node";
+import { Postilon, PostilonError } from "@postilon/node";
 import { str } from "../args.js";
 import { configPath, deleteConfig, writeConfig } from "../config.js";
 import { DEFAULT_API_URL, UsageError, type Command } from "../context.js";
@@ -18,8 +18,13 @@ The key is checked, then saved to ~/.config/postilon/config.json (readable only 
     if (!/^ps_(live|test)_\S+$/.test(key)) throw new UsageError("That is not a Postilon API key (ps_live_… or ps_test_…).");
     const apiUrl = str(values, "api-url")?.replace(/\/+$/, "");
 
-    // GET /v1/emails answers keys with full and sending access alike.
-    await new Postilon(key, { baseUrl: apiUrl || ctx.io.env.POSTILON_API_URL || DEFAULT_API_URL }).emails.list({ limit: 1 });
+    // GET /v1/emails answers keys with full and sending access alike. A key whose own permissions
+    // leave out emails is refused with insufficient_scope, which only a working key gets.
+    try {
+      await new Postilon(key, { baseUrl: apiUrl || ctx.io.env.POSTILON_API_URL || DEFAULT_API_URL }).emails.list({ limit: 1 });
+    } catch (err) {
+      if (!(err instanceof PostilonError && err.code === "insufficient_scope")) throw err;
+    }
 
     const path = writeConfig(ctx.io.env, apiUrl ? { api_key: key, api_url: apiUrl } : { api_key: key });
     ctx.print({ api_key: maskKey(key), environment: environment(key), config: path }, () => {
