@@ -48,6 +48,7 @@ function contactDetails(c: Contact): string {
     ["ID", c.id],
     ["Email", c.email],
     ["Name", [c.first_name, c.last_name].filter(Boolean).join(" ")],
+    ["Language", c.language],
     ["Unsubscribed", c.unsubscribed ? "yes" : "no"],
     [
       "Properties",
@@ -63,6 +64,7 @@ function contactDetails(c: Contact): string {
 const nameOptions: Command["options"] = {
   "first-name": { type: "string" },
   "last-name": { type: "string" },
+  language: { type: "string" },
   property: { type: "string", multiple: true },
   segment: { type: "string", multiple: true },
   "consent-place": { type: "string" },
@@ -73,6 +75,7 @@ const nameOptions: Command["options"] = {
 const nameHelp: [string, string][] = [
   ["--first-name <name>", "First name"],
   ["--last-name <name>", "Last name"],
+  ["--language <tag>", "The language it gets broadcasts and automations in, such as id or pt-BR"],
   ["--property <key=value>", "A contact property's value; repeat for more"],
   ["--segment <id>", "Add to this segment; repeat or separate with commas"],
   ["--consent-place <text>", "Where the person agreed, such as Checkout page"],
@@ -122,6 +125,8 @@ const create: Command = {
     const last = str(values, "last-name");
     if (first !== undefined) params.first_name = first;
     if (last !== undefined) params.last_name = last;
+    const language = str(values, "language");
+    if (language !== undefined) params.language = language;
     if (values.unsubscribed) params.unsubscribed = true;
     const props = await properties(ctx, values);
     // A new contact has no property to remove.
@@ -143,7 +148,7 @@ const update: Command = {
     ...nameHelp,
     ["--unsubscribe, --resubscribe", "Stop or allow every broadcast to the contact"],
   ],
-  notes: "An empty --property value, such as --property plan=, removes the property from the contact.",
+  notes: "An empty value, such as --property plan= or --language \"\", removes the property or the language from the contact.",
   async run(ctx, { values, positionals: [contact] }) {
     if (values.unsubscribe && values.resubscribe) throw new UsageError("Use --unsubscribe or --resubscribe, not both.");
     const params: UpdateContactParams = {};
@@ -151,12 +156,14 @@ const update: Command = {
     const last = str(values, "last-name");
     if (first !== undefined) params.first_name = first;
     if (last !== undefined) params.last_name = last;
+    const language = str(values, "language");
+    if (language !== undefined) params.language = language;
     if (values.unsubscribe) params.unsubscribed = true;
     if (values.resubscribe) params.unsubscribed = false;
     const segments = segmentsOf(values);
     if (segments) params.segments = segments;
     if (Object.keys(params).length === 0 && !values.property) {
-      throw new UsageError("Pass --first-name, --last-name, --property, --segment, --unsubscribe or --resubscribe.");
+      throw new UsageError("Pass --first-name, --last-name, --language, --property, --segment, --unsubscribe or --resubscribe.");
     }
     const props = await properties(ctx, values);
     if (props) params.properties = props;

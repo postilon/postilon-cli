@@ -1,4 +1,4 @@
-import type { Broadcast, BroadcastABTestParams, CreateBroadcastParams, EmailStatus } from "@postilon/node";
+import type { ABVersionLetter, Broadcast, BroadcastABTestParams, CreateBroadcastParams, EmailStatus } from "@postilon/node";
 import { content, int, list as listOf, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Context, type Group, type Values } from "../context.js";
 import { details, listTable, number, table, truncate, when } from "../format.js";
@@ -8,6 +8,8 @@ const REASONS: Record<string, string> = {
   contacts_over_limit: "more contacts than the plan allows",
   marketing_limit_reached: "the plan's broadcast emails for this month are used up",
 };
+
+const VERSIONS: ABVersionLetter[] = ["a", "b", "c", "d"];
 
 /** `draft`, or `draft (not sent: card_required)` for a scheduled broadcast that went back to draft. */
 function status(b: Broadcast): string {
@@ -60,8 +62,15 @@ function broadcastDetails(b: Broadcast): string {
         "\n\n" +
         table(
           ["VERSION", "RECIPIENTS", "DELIVERED", "OPENED", "CLICKED"],
-          (["a", "b"] as const).map((v) => [v.toUpperCase(), ...[versions[v].recipients, versions[v].delivered, versions[v].opened, versions[v].clicked].map(number)]),
+          VERSIONS.flatMap((v) => {
+            const s = versions[v];
+            return s ? [[v.toUpperCase(), ...[s.recipients, s.delivered, s.opened, s.clicked].map(number)]] : [];
+          }),
         );
+      const result = b.ab_test?.result;
+      if (result?.confidence) {
+        text += `\n\nVersion ${result.leader.toUpperCase()} leads. It is ${result.confidence}% sure that this is not chance${result.significant ? "" : ", which is too little to rely on (95% is)"}.`;
+      }
     }
   }
   return text;
@@ -108,6 +117,7 @@ async function abParams(ctx: Context, values: Values): Promise<BroadcastABTestPa
   const metric = str(values, "ab-metric");
   if (metric !== undefined && metric !== "opened" && metric !== "clicked") throw new UsageError("--ab-metric takes opened or clicked.");
   const b: BroadcastABTestParams = {
+    from: str(values, "ab-from"),
     subject: str(values, "ab-subject"),
     preview_text: str(values, "ab-preview-text"),
     html: await content(ctx, values, "ab-html"),
@@ -133,6 +143,7 @@ const create: Command = {
     "html-file": { type: "string" },
     text: { type: "string" },
     "text-file": { type: "string" },
+    "ab-from": { type: "string" },
     "ab-subject": { type: "string" },
     "ab-preview-text": { type: "string" },
     "ab-html": { type: "string" },
@@ -158,6 +169,7 @@ const create: Command = {
     ["--text <text>", "Plain-text body"],
     ["--text-file <path>", "Plain-text body from a file (- for standard input)"],
     ["--ab-subject <text>", "Test this subject as version B; the better version goes to the rest"],
+    ["--ab-from <address>", "Version B's sender"],
     ["--ab-preview-text <text>", "Version B's preview text"],
     ["--ab-html <html>", "Version B's HTML body; also --ab-html-file <path>"],
     ["--ab-text <text>", "Version B's plain-text body; also --ab-text-file <path>"],
@@ -235,12 +247,13 @@ const cancel: Command = {
 };
 
 const winner: Command = {
-  summary: "End an A/B test and send version a or b to the rest",
-  args: ["<id>", "<a|b>"],
+  summary: "End an A/B test and send one version to the rest",
+  args: ["<id>", "<a|b|c|d>"],
   async run(ctx, { positionals: [id, version] }) {
-    if (version !== "a" && version !== "b") throw new UsageError("The version is a or b.");
-    const b = await ctx.client().broadcasts.chooseWinner(id!, { winner: version });
-    ctx.print(b, () => `Sending version ${version.toUpperCase()} of ${b.id} to the rest of the segment.`);
+    const winner = VERSIONS.find((v) => v === version);
+    if (!winner) throw new UsageError("The version is a, b, c or d.");
+    const b = await ctx.client().broadcasts.chooseWinner(id!, { winner });
+    ctx.print(b, () => `Sending version ${winner.toUpperCase()} of ${b.id} to the rest of the segment.`);
   },
 };
 

@@ -511,6 +511,39 @@ describe("template files", () => {
     assert.deepEqual(writes(), []);
   });
 
+  it("previews the files in a browser, without a key", async () => {
+    write("brand/template.json", JSON.stringify({ type: "layout" }));
+    write("brand/content.html", "<html><head></head><body><h1>Acme</h1>{{ @content }}</body></html>");
+    write("welcome/template.json", JSON.stringify({
+      layout_id: "brand", subject_template: "Hi {{ name }}", variables: [{ key: "name", fallback_value: "there" }], translations: { id: { subject_template: "Halo {{ name }}" } },
+    }));
+    write("welcome/content.html", '<p>{{ name }}{{#if vip}} VIP{{else}} no{{/if}} {{ plan | "Free" }} {{ order }}</p>{{#each items}}<i>{{ sku }}</i>{{/each}}');
+    write("welcome/content.id.html", "<p>Halo</p>");
+    write("welcome/content.txt", "Plain <text>");
+    let stop;
+    let stdout = "";
+    const done = run(["templates", "preview", "--port", "0"], {
+      write: (t) => (stdout += t), writeError: (t) => (stdout += t), env: { XDG_CONFIG_HOME: dir }, cwd: dir, onInterrupt: (fn) => (stop = fn),
+    });
+    while (!stop) await new Promise((r) => setTimeout(r, 5));
+    const base = stdout.match(/http:\/\/localhost:\d+/)[0];
+    const get = async (path) => (await realFetch(base + path)).text();
+
+    const main = await get("/");
+    assert.match(main, /<strong>Hi there<\/strong>/);
+    assert.ok(main.includes("&lt;h1&gt;Acme&lt;/h1&gt;&lt;p&gt;there VIP Free order&lt;/p&gt;&lt;i&gt;sku&lt;/i&gt;&lt;i&gt;sku&lt;/i&gt;"), main);
+    assert.match(await get("/?template=welcome&language=id"), /Halo there<\/strong>[\s\S]*&lt;p&gt;Halo&lt;\/p&gt;/);
+    assert.match(await get("/?template=welcome&view=text"), /<pre>Plain &lt;text&gt;<\/pre>/);
+    const before = await get("/version");
+    write("welcome/content.de.html", "<p>Hallo</p>");
+    assert.notEqual(await get("/version"), before);
+    write("welcome/template.json", "{");
+    assert.match(await get("/"), /welcome\/template.json is not valid JSON/);
+    stop();
+    assert.equal(await done, 0);
+    assert.equal((await cli(["templates", "preview", "--dir", "none"])).code, 1);
+  });
+
   it("sends only what differs, and keeps the visual editor's blocks of HTML that is the same", async () => {
     const writes = api(welcome, brand);
     await cli(["templates", "pull"]);
@@ -994,6 +1027,8 @@ describe("contacts, segments and topics", () => {
     assert.match(res.stdout, /Properties +plan=pro, seats=5/);
 
     assert.equal((await cli(["contacts", "create", "jane@example.com", "--property", "seats=many"])).code, 2);
+    await cli(["contacts", "create", "jane@example.com", "--language", "pt-BR"]);
+    assert.equal(calls.at(-1).body.language, "pt-BR");
   });
 
   it("updates, lists and moves a contact between segments", async () => {
@@ -1129,8 +1164,25 @@ describe("broadcasts", () => {
     assert.match(stdout, /\nB +10 +9 +4 +3/);
     assert.equal((await cli(["broadcasts", "winner", "bc_1", "b"])).stdout, "Sending version B of bc_1 to the rest of the segment.\n");
     assert.deepEqual([calls[2].method, calls[2].path, calls[2].body], ["POST", "/v1/broadcasts/bc_1/winner", { winner: "b" }]);
-    assert.equal((await cli(["broadcasts", "winner", "bc_1", "c"])).code, 2);
+    assert.equal((await cli(["broadcasts", "winner", "bc_1", "e"])).code, 2);
     assert.equal((await cli(["broadcasts", "create", "--ab-metric", "replied"])).code, 2);
+  });
+
+  it("tests another sender and shows more versions with how sure the result is", async () => {
+    const stats = { recipients: 10, delivered: 9, opened: 4, machine_opened: 0, clicked: 1, bounced: 1, complained: 0, unsubscribed: 0, failed: 0, canceled: 0 };
+    const ab_test = {
+      from: "Ann <ann@acme.com>", subject: "", sample_percent: 30, metric: "opened", wait_hours: 4, winner: "",
+      more_versions: [{ subject: "C" }],
+      stats: { a: stats, b: stats, c: { ...stats, opened: 6 } },
+      result: { leader: "c", confidence: 61.4, significant: false },
+    };
+    const calls = mockFetch(() => json(200, { ...broadcast, status: "sending", ab_test, stats }));
+    await cli(["broadcasts", "create", "--name", "News", "--ab-from", "Ann <ann@acme.com>"]);
+    assert.equal(calls[0].body.ab_test.from, "Ann <ann@acme.com>");
+    const { stdout } = await cli(["broadcasts", "get", "bc_1"]);
+    assert.match(stdout, /\nC +10 +9 +6 +1/);
+    assert.match(stdout, /Version C leads\. It is 61\.4% sure that this is not chance, which is too little/);
+    assert.equal((await cli(["broadcasts", "winner", "bc_1", "c"])).stdout, "Sending version C of bc_1 to the rest of the segment.\n");
   });
 
   it("shows why a broadcast went back to draft unsent", async () => {

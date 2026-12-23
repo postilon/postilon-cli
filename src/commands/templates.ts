@@ -2,7 +2,7 @@ import type { CreateTemplateParams, Template, TemplateVariable } from "@postilon
 import { content, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Context, type Group, type Values } from "../context.js";
 import { details, listTable, truncate, when } from "../format.js";
-import { pull, push } from "./template-files.js";
+import { preview, pull, push } from "./template-files.js";
 
 const contentOptions: Command["options"] = {
   alias: { type: "string" },
@@ -190,5 +190,5 @@ const remove: Command = {
 
 export const templates: Group = {
   summary: "Manage and publish email templates",
-  commands: { list, get, create, update, publish, duplicate, remove, pull, push },
+  commands: { list, get, create, update, publish, duplicate, remove, pull, push, preview },
 };

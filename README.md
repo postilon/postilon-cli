@@ -43,6 +43,7 @@ Emails are sent with a template's published version: `templates update` changes 
 
 ```bash
 postilon templates pull                       # save every template's draft in templates/<alias>/
+postilon templates preview                    # show the files in a browser, which reloads while you edit
 postilon templates push --dry-run             # show what the files would change
 postilon templates push --publish             # create and update templates from the files, and publish them
 ```
