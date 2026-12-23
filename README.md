@@ -84,8 +84,8 @@ postilon automations retry aut_… run_…
 | `contacts` | `list`, `get`, `create <email>`, `update`, `remove`, `consents <contact>` (their opt-ins and opt-outs), `add-segment <contact> <segment-id>`, `remove-segment`, `import <file>` (take an address or a contact ID) |
 | `segments` | `list`, `create <name>` (`--conditions <json>` for a dynamic one), `remove <id>`, `contacts <id>` |
 | `topics` | `list`, `create <name> --default <opt_in\|opt_out>`, `remove <id>` |
-| `forms` | `list`, `get <id>`, `submissions <id>`, `pause <id>`, `resume <id>` |
-| `broadcasts` | `list`, `get`, `create`, `send <id> [--at <time>]`, `test <id> --to <address>`, `cancel`, `recipients` |
+| `forms` | `list`, `get <id>`, `create`, `update <id>`, `submissions <id>`, `pause <id>`, `resume <id>` |
+| `broadcasts` | `list`, `get`, `create`, `send <id> [--at <time>]`, `test <id> --to <address>`, `winner <id> <a\|b>`, `cancel`, `recipients` |
 | `automations` | `list`, `get`, `activate`, `pause`, `runs <id>`, `retry <id> <run-id>`, `test-step <id> <step-key> --to <address>` |
 | `events` | `send --event <name> --email <address>`, `list` |
 | `api-keys` | `list`, `create <name>` (`--permissions emails=write,domains=read` for a key that can use only those parts of the API), `pause <id>`, `resume <id>`, `revoke <id>`, `remove <id>` |

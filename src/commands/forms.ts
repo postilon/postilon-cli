@@ -1,6 +1,6 @@
-import type { Form } from "@postilon/node";
-import { page, pageHelp, pageOptions, str } from "../args.js";
-import { UsageError, type Command, type Group } from "../context.js";
+import type { Form, UpdateFormParams } from "@postilon/node";
+import { list as listOf, onOff, page, pageHelp, pageOptions, str } from "../args.js";
+import { UsageError, type Command, type Group, type Values } from "../context.js";
 import { details, listTable, number, truncate, when } from "../format.js";
 
 function formDetails(f: Form): string {
@@ -13,6 +13,7 @@ function formDetails(f: Form): string {
     ["Fields", f.fields.map((x) => (x.required ? `${x.key} (required)` : x.key)).join(", ")],
     ["Segments", f.segment_ids.join(", ")],
     ["Topics", f.topic_ids.join(", ")],
+    ["Confirmation from", f.double_opt_in ? f.confirmation?.from : undefined],
     ["Double opt-in", f.double_opt_in ? "on" : "off"],
     ["Signups", number(f.signups)],
     ["Not confirmed yet", number(f.pending)],
@@ -37,6 +38,103 @@ const get: Command = {
   async run(ctx, { positionals: [id] }) {
     const f = await ctx.client().forms.get(id!);
     ctx.print(f, () => formDetails(f));
+  },
+};
+
+const formOptions: Command["options"] = {
+  name: { type: "string" },
+  title: { type: "string" },
+  description: { type: "string" },
+  field: { type: "string", multiple: true },
+  require: { type: "string", multiple: true },
+  segment: { type: "string", multiple: true },
+  topic: { type: "string", multiple: true },
+  button: { type: "string" },
+  "success-message": { type: "string" },
+  "redirect-url": { type: "string" },
+  "double-opt-in": { type: "string" },
+  "confirm-from": { type: "string" },
+  "confirm-subject": { type: "string" },
+};
+const formHelp: [string, string][] = [
+  ["--name <name>", "Your name for the form"],
+  ["--title <text>", "The page's heading"],
+  ["--description <text>", "The text under the heading"],
+  ["--field <key[=label]>", "Also ask for first_name, last_name or a contact property; repeat for more, in order"],
+  ["--require <key>", "Make a --field required; repeat or separate with commas"],
+  ["--segment <id>", "Add people to this segment; repeat or separate with commas"],
+  ["--topic <id>", "Subscribe people to this topic; repeat or separate with commas"],
+  ["--button <label>", "The button's label"],
+  ["--success-message <text>", "Shown after signing up, or after confirming"],
+  ["--redirect-url <url>", "Where people go instead of the success message"],
+  ["--double-opt-in <on|off>", "Whether people confirm from an email first (default on)"],
+  ["--confirm-from <address>", "Sender of that email, on a verified domain; needed with double opt-in"],
+  ["--confirm-subject <text>", "That email's subject"],
+];
+
+function formParams(values: Values): UpdateFormParams {
+  const params: UpdateFormParams = {};
+  const texts = [
+    ["name", "name"],
+    ["title", "title"],
+    ["description", "description"],
+    ["button", "button_label"],
+    ["success-message", "success_message"],
+    ["redirect-url", "redirect_url"],
+  ] as const;
+  for (const [option, field] of texts) {
+    const v = str(values, option);
+    if (v !== undefined) params[field] = v;
+  }
+  const required = listOf(values, "require") ?? [];
+  if (Array.isArray(values.field)) {
+    params.fields = values.field.map((item) => {
+      const [key, ...label] = String(item).split("=");
+      return { key: key!.trim(), ...(label.length ? { label: label.join("=").trim() } : {}), required: required.includes(key!.trim()) };
+    });
+  }
+  const unknown = required.find((key) => !params.fields?.some((f) => f.key === key));
+  if (unknown !== undefined) throw new UsageError(`--require ${unknown} needs --field ${unknown}.`);
+  const segments = listOf(values, "segment");
+  const topics = listOf(values, "topic");
+  if (segments) params.segment_ids = segments;
+  if (topics) params.topic_ids = topics;
+  const optIn = onOff(values, "double-opt-in");
+  if (optIn !== undefined) params.double_opt_in = optIn;
+  const from = str(values, "confirm-from");
+  const subject = str(values, "confirm-subject");
+  if (from !== undefined || subject !== undefined) {
+    params.confirmation = { ...(from !== undefined ? { from } : {}), ...(subject !== undefined ? { subject } : {}) };
+  }
+  return params;
+}
+
+const create: Command = {
+  summary: "Create a signup form",
+  options: formOptions,
+  help: formHelp,
+  notes: `The email address is always asked for. Example:
+  postilon forms create --name Newsletter --title "Join our newsletter" --field first_name="First name" \\
+    --segment seg_… --confirm-from "Acme <news@acme.com>"`,
+  async run(ctx, { values }) {
+    const params = formParams(values);
+    if (!params.name) throw new UsageError("--name is required.");
+    const f = await ctx.client().forms.create({ ...params, name: params.name });
+    ctx.print(f, () => `Created ${f.id}: ${f.url}`);
+  },
+};
+
+const update: Command = {
+  summary: "Change a signup form",
+  args: ["<id>"],
+  options: formOptions,
+  help: formHelp,
+  notes: "Options left out keep their value. --field, --segment and --topic replace the whole list.",
+  async run(ctx, { values, positionals: [id] }) {
+    const params = formParams(values);
+    if (!Object.keys(params).length) throw new UsageError("Nothing to change: give at least one option.");
+    const f = await ctx.client().forms.update(id!, params);
+    ctx.print(f, () => `Updated ${f.id}.`);
   },
 };
 
@@ -72,6 +170,6 @@ const turn = (status: Form["status"]): Command => ({
 });
 
 export const forms: Group = {
-  summary: "Follow and pause signup forms",
-  commands: { list, get, submissions, pause: turn("paused"), resume: turn("active") },
+  summary: "Create, change and follow signup forms",
+  commands: { list, get, create, update, submissions, pause: turn("paused"), resume: turn("active") },
 };

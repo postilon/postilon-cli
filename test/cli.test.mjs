@@ -741,6 +741,25 @@ describe("forms", () => {
     assert.deepEqual([calls[3].method, calls[3].body], ["PATCH", { status: "paused" }]);
     assert.equal((await cli(["forms", "submissions", "frm_1", "--status", "new"])).code, 2);
   });
+
+  it("creates and changes a form", async () => {
+    const calls = mockFetch(() => json(200, form));
+    const res = await cli([
+      "forms", "create", "--name", "Newsletter", "--title", "Join", "--field", "first_name=First name", "--field", "plan", "--require", "first_name",
+      "--segment", "seg_1,seg_2", "--confirm-from", "Acme <news@acme.com>",
+    ]);
+    assert.equal(res.stdout, "Created frm_1: https://track.postilon.com/f/frm_1\n", res.stderr);
+    assert.deepEqual([calls[0].method, calls[0].path, calls[0].body], ["POST", "/v1/forms", {
+      name: "Newsletter", title: "Join", fields: [{ key: "first_name", label: "First name", required: true }, { key: "plan", required: false }],
+      segment_ids: ["seg_1", "seg_2"], confirmation: { from: "Acme <news@acme.com>" },
+    }]);
+    assert.equal((await cli(["forms", "update", "frm_1", "--double-opt-in", "off"])).stdout, "Updated frm_1.\n");
+    assert.deepEqual([calls[1].method, calls[1].path, calls[1].body], ["PATCH", "/v1/forms/frm_1", { double_opt_in: false }]);
+    for (const args of [["create", "--title", "Join"], ["update", "frm_1"], ["update", "frm_1", "--require", "plan"]]) {
+      assert.equal((await cli(["forms", ...args])).code, 2, args.join(" "));
+    }
+    assert.equal(calls.length, 2);
+  });
 });
 
 describe("webhooks listen", () => {
@@ -1097,6 +1116,21 @@ describe("broadcasts", () => {
       send: true,
       scheduled_at: "2026-12-24T09:00:00Z",
     });
+  });
+
+  it("tests a version B, shows both versions and chooses the winner", async () => {
+    const stats = { recipients: 10, delivered: 9, opened: 4, machine_opened: 0, clicked: 1, bounced: 1, complained: 0, unsubscribed: 0, failed: 0, canceled: 0 };
+    const ab_test = { subject: "B", sample_percent: 30, metric: "clicked", wait_hours: 6, winner_at: "2026-12-24T15:00:00Z", winner: "", stats: { a: stats, b: { ...stats, clicked: 3 } } };
+    const calls = mockFetch(() => json(200, { ...broadcast, status: "sending", ab_test, stats }));
+    await cli(["broadcasts", "create", "--name", "News", "--ab-subject", "B", "--ab-sample", "30", "--ab-metric", "clicked", "--ab-wait", "6"]);
+    assert.deepEqual(calls[0].body, { name: "News", ab_test: { subject: "B", sample_percent: 30, metric: "clicked", wait_hours: 6 } });
+    const { stdout } = await cli(["broadcasts", "get", "bc_1"]);
+    assert.match(stdout, /A\/B test +30% of the segment, more clicked wins after 6 h; the winner is chosen 2026-12-24 15:00/);
+    assert.match(stdout, /\nB +10 +9 +4 +3/);
+    assert.equal((await cli(["broadcasts", "winner", "bc_1", "b"])).stdout, "Sending version B of bc_1 to the rest of the segment.\n");
+    assert.deepEqual([calls[2].method, calls[2].path, calls[2].body], ["POST", "/v1/broadcasts/bc_1/winner", { winner: "b" }]);
+    assert.equal((await cli(["broadcasts", "winner", "bc_1", "c"])).code, 2);
+    assert.equal((await cli(["broadcasts", "create", "--ab-metric", "replied"])).code, 2);
   });
 
   it("shows why a broadcast went back to draft unsent", async () => {

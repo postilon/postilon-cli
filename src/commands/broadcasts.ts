@@ -1,6 +1,6 @@
-import type { Broadcast, CreateBroadcastParams, EmailStatus } from "@postilon/node";
-import { content, list as listOf, page, pageHelp, pageOptions, str } from "../args.js";
-import { UsageError, type Command, type Group } from "../context.js";
+import type { Broadcast, BroadcastABTestParams, CreateBroadcastParams, EmailStatus } from "@postilon/node";
+import { content, int, list as listOf, page, pageHelp, pageOptions, str } from "../args.js";
+import { UsageError, type Command, type Context, type Group, type Values } from "../context.js";
 import { details, listTable, number, table, truncate, when } from "../format.js";
 
 const REASONS: Record<string, string> = {
@@ -12,6 +12,15 @@ const REASONS: Record<string, string> = {
 /** `draft`, or `draft (not sent: card_required)` for a scheduled broadcast that went back to draft. */
 function status(b: Broadcast): string {
   return b.status_reason ? `${b.status} (not sent: ${b.status_reason})` : b.status;
+}
+
+/** `20% of the segment, more opened wins after 4 h`, then who won or until when it waits. */
+function abTest(b: Broadcast): string | undefined {
+  const t = b.ab_test;
+  if (!t) return undefined;
+  const test = t.sample_percent === 100 ? "the whole segment" : `${t.sample_percent}% of the segment, more ${t.metric} wins after ${t.wait_hours} h`;
+  if (t.winner) return `${test}; version ${t.winner.toUpperCase()} won`;
+  return t.winner_at ? `${test}; the winner is chosen ${when(t.winner_at)}` : test;
 }
 
 function broadcastDetails(b: Broadcast): string {
@@ -26,6 +35,7 @@ function broadcastDetails(b: Broadcast): string {
     ["Preview text", b.preview_text],
     ["Segment", b.segment_id],
     ["Topic", b.topic_id],
+    ["A/B test", abTest(b)],
     ["Recipients", b.recipients ? number(b.recipients) : undefined],
     ["Scheduled", when(b.scheduled_at)],
     ["Sent", when(b.sent_at)],
@@ -43,6 +53,15 @@ function broadcastDetails(b: Broadcast): string {
     const automatic = s.machine_opened;
     if (automatic) {
       text += `\n\n${number(automatic)} of the ${number(s.opened)} opened were only loaded by the email app, such as Apple Mail, and may not have been read.`;
+    }
+    const versions = b.ab_test?.stats;
+    if (versions) {
+      text +=
+        "\n\n" +
+        table(
+          ["VERSION", "RECIPIENTS", "DELIVERED", "OPENED", "CLICKED"],
+          (["a", "b"] as const).map((v) => [v.toUpperCase(), ...[versions[v].recipients, versions[v].delivered, versions[v].opened, versions[v].clicked].map(number)]),
+        );
     }
   }
   return text;
@@ -84,6 +103,22 @@ const get: Command = {
   },
 };
 
+/** Version B of an A/B test, from the `--ab-…` options; undefined without any. */
+async function abParams(ctx: Context, values: Values): Promise<BroadcastABTestParams | undefined> {
+  const metric = str(values, "ab-metric");
+  if (metric !== undefined && metric !== "opened" && metric !== "clicked") throw new UsageError("--ab-metric takes opened or clicked.");
+  const b: BroadcastABTestParams = {
+    subject: str(values, "ab-subject"),
+    preview_text: str(values, "ab-preview-text"),
+    html: await content(ctx, values, "ab-html"),
+    text: await content(ctx, values, "ab-text"),
+    sample_percent: int(values, "ab-sample"),
+    metric,
+    wait_hours: int(values, "ab-wait"),
+  };
+  return Object.values(b).some((v) => v !== undefined) ? b : undefined;
+}
+
 const create: Command = {
   summary: "Create a broadcast, and send it with --send or --at",
   options: {
@@ -98,6 +133,15 @@ const create: Command = {
     "html-file": { type: "string" },
     text: { type: "string" },
     "text-file": { type: "string" },
+    "ab-subject": { type: "string" },
+    "ab-preview-text": { type: "string" },
+    "ab-html": { type: "string" },
+    "ab-html-file": { type: "string" },
+    "ab-text": { type: "string" },
+    "ab-text-file": { type: "string" },
+    "ab-sample": { type: "string" },
+    "ab-metric": { type: "string" },
+    "ab-wait": { type: "string" },
     send: { type: "boolean" },
     at: { type: "string" },
   },
@@ -113,6 +157,13 @@ const create: Command = {
     ["--html-file <path>", "HTML body from a file (- for standard input)"],
     ["--text <text>", "Plain-text body"],
     ["--text-file <path>", "Plain-text body from a file (- for standard input)"],
+    ["--ab-subject <text>", "Test this subject as version B; the better version goes to the rest"],
+    ["--ab-preview-text <text>", "Version B's preview text"],
+    ["--ab-html <html>", "Version B's HTML body; also --ab-html-file <path>"],
+    ["--ab-text <text>", "Version B's plain-text body; also --ab-text-file <path>"],
+    ["--ab-sample <percent>", "How much of the segment the test goes to, 10 to 100 (default 20)"],
+    ["--ab-metric <metric>", "What the better version has more of: opened (default) or clicked"],
+    ["--ab-wait <hours>", "Hours until the winner is chosen, 1 to 72 (default 4)"],
     ["--send", "Send it now instead of saving a draft"],
     ["--at <time>", 'Send it at an RFC 3339 time up to 30 days ahead, such as 2026-12-24T09:00:00Z, or "in 1 hour"'],
   ],
@@ -138,6 +189,8 @@ const create: Command = {
     const text = await content(ctx, values, "text");
     if (html !== undefined) params.html = html;
     if (text !== undefined) params.text = text;
+    const ab = await abParams(ctx, values);
+    if (ab) params.ab_test = ab;
     const at = str(values, "at");
     if (values.send || at !== undefined) params.send = true;
     if (at !== undefined) params.scheduled_at = at;
@@ -181,6 +234,16 @@ const cancel: Command = {
   },
 };
 
+const winner: Command = {
+  summary: "End an A/B test and send version a or b to the rest",
+  args: ["<id>", "<a|b>"],
+  async run(ctx, { positionals: [id, version] }) {
+    if (version !== "a" && version !== "b") throw new UsageError("The version is a or b.");
+    const b = await ctx.client().broadcasts.chooseWinner(id!, { winner: version });
+    ctx.print(b, () => `Sending version ${version.toUpperCase()} of ${b.id} to the rest of the segment.`);
+  },
+};
+
 const recipients: Command = {
   summary: "List a broadcast's emails and their status",
   args: ["<id>"],
@@ -197,5 +260,5 @@ const recipients: Command = {
 
 export const broadcasts: Group = {
   summary: "Create, send and follow broadcasts to a segment",
-  commands: { list, get, create, send, test, cancel, recipients },
+  commands: { list, get, create, send, test, winner, cancel, recipients },
 };
