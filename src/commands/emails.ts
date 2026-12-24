@@ -60,6 +60,31 @@ const list: Command = {
   },
 };
 
+const events: Command = {
+  summary: "List the events of all emails, oldest first",
+  options: { after: { type: "string" }, type: { type: "string" }, since: { type: "string" }, limit: { type: "string" } },
+  help: [
+    ["--after <cursor>", "Go on after an earlier page: its next_cursor"],
+    ["--type <types>", "Only these types, such as email.delivered,email.bounced"],
+    ["--since <time>", "Only events at this time (RFC 3339) or later"],
+    ["--limit <n>", "Events per page (default 100, at most 1000)"],
+  ],
+  notes: "For copying events into a warehouse: with --json, keep next_cursor and pass it as --after next time.\nAn event is listed about a minute after it was recorded.",
+  async run(ctx, { values }) {
+    const res = await ctx.client().emails.listEvents({
+      after: str(values, "after"),
+      type: str(values, "type"),
+      since: str(values, "since"),
+      limit: int(values, "limit"),
+    });
+    ctx.print(res, () => {
+      if (res.data.length === 0) return "No events.";
+      const text = table(["TIME", "EVENT", "RECIPIENT", "EMAIL"], res.data.map((e) => [when(e.created_at), e.type, e.data.recipient, e.data.email_id]));
+      return res.has_more ? `${text}\n\nNext page: --after ${res.next_cursor}` : text;
+    });
+  },
+};
+
 /** `low-stock, 2 per 1 day`. */
 const throttleText = (t: EmailThrottle) => `${t.key}, ${t.limit ?? 1} per ${t.window}`;
 
@@ -176,6 +201,6 @@ const validate: Command = {
 };
 
 export const emails: Group = {
-  summary: "List, show, check, reschedule and cancel emails, and validate addresses",
-  commands: { list, get, check, validate, reschedule, cancel },
+  summary: "List, show, check, reschedule and cancel emails, list their events, and validate addresses",
+  commands: { list, get, events, check, validate, reschedule, cancel },
 };

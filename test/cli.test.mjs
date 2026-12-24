@@ -262,6 +262,22 @@ describe("emails", () => {
     assert.match(res.stdout, /11–11 of 30\. Next page: --offset 11/);
   });
 
+  it("lists the events of all emails by cursor", async () => {
+    const event = { id: "evt_1", type: "email.bounced", created_at: "2026-12-24T09:00:02Z", workspace_id: "ws_1", data: { email_id: "msg_1", recipient: "jane@example.com" } };
+    const feed = { object: "list", data: [event], has_more: true, next_cursor: "c2" };
+    const calls = mockFetch(() => json(200, feed));
+    const args = ["emails", "events", "--after", "c1", "--type", "email.bounced", "--since", "2026-12-01T00:00:00Z", "--limit", "1"];
+    const res = await cli(args);
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(calls[0].path, "/v1/emails/events");
+    assert.deepEqual(calls[0].query, { after: "c1", type: "email.bounced", since: "2026-12-01T00:00:00Z", limit: "1" });
+    assert.match(res.stdout, /2026-12-24 09:00 +email\.bounced +jane@example\.com +msg_1\n\nNext page: --after c2\n$/);
+    assert.deepEqual(JSON.parse((await cli([...args, "--json"])).stdout), feed);
+
+    mockFetch(() => json(200, { object: "list", data: [], has_more: false, next_cursor: "c2" }));
+    assert.equal((await cli(["emails", "events"])).stdout, "No events.\n");
+  });
+
   it("filters by stream, tag and template", async () => {
     const calls = mockFetch(() => json(200, page([])));
     await cli(["emails", "list", "--stream", "receipts", "--tag", "category:receipt", "--template", "tmpl_1"]);
