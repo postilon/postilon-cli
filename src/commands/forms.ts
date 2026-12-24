@@ -1,6 +1,6 @@
 import type { Form, UpdateFormParams } from "@postilon/node";
-import { list as listOf, onOff, page, pageHelp, pageOptions, str } from "../args.js";
-import { UsageError, type Command, type Group, type Values } from "../context.js";
+import { content, jsonObject, list as listOf, onOff, page, pageHelp, pageOptions, str } from "../args.js";
+import { UsageError, type Command, type Context, type Group, type Values } from "../context.js";
 import { details, listTable, number, truncate, when } from "../format.js";
 
 function formDetails(f: Form): string {
@@ -9,12 +9,15 @@ function formDetails(f: Form): string {
     ["Name", f.name],
     ["Status", f.status],
     ["Page", f.url],
+    ["Domain", f.domain],
     ["Title", f.title],
     ["Fields", f.fields.map((x) => (x.required ? `${x.key} (required)` : x.key)).join(", ")],
     ["Segments", f.segment_ids.join(", ")],
     ["Topics", f.topic_ids.join(", ")],
     ["Confirmation from", f.double_opt_in ? f.confirmation?.from : undefined],
     ["Double opt-in", f.double_opt_in ? "on" : "off"],
+    ["Address check", f.check_addresses ? "on" : "off"],
+    ["Captcha", f.turnstile?.site_key ? "on" : "off"],
     ["Signups", number(f.signups)],
     ["Not confirmed yet", number(f.pending)],
     ["Created", when(f.created_at)],
@@ -55,6 +58,11 @@ const formOptions: Command["options"] = {
   "double-opt-in": { type: "string" },
   "confirm-from": { type: "string" },
   "confirm-subject": { type: "string" },
+  "check-addresses": { type: "string" },
+  "turnstile-site-key": { type: "string" },
+  "turnstile-secret-key-file": { type: "string" },
+  domain: { type: "string" },
+  "page-file": { type: "string" },
 };
 const formHelp: [string, string][] = [
   ["--name <name>", "Your name for the form"],
@@ -70,9 +78,14 @@ const formHelp: [string, string][] = [
   ["--double-opt-in <on|off>", "Whether people confirm from an email first (default on)"],
   ["--confirm-from <address>", "Sender of that email, on a verified domain; needed with double opt-in"],
   ["--confirm-subject <text>", "That email's subject"],
+  ["--check-addresses <on|off>", "Refuse temporary addresses and domains without email (default on)"],
+  ["--turnstile-site-key <key>", "Captcha: your Cloudflare Turnstile widget's site key; \"\" turns it off"],
+  ["--turnstile-secret-key-file <file>", "File with the widget's secret key; - reads standard input"],
+  ["--domain <domain>", "Show the form on this domain's tracking subdomain; \"\" for Postilon's address"],
+  ["--page-file <file>", "JSON file with the landing page: image_url, sections, links and more; - reads standard input"],
 ];
 
-function formParams(values: Values): UpdateFormParams {
+async function formParams(ctx: Context, values: Values): Promise<UpdateFormParams> {
   const params: UpdateFormParams = {};
   const texts = [
     ["name", "name"],
@@ -81,6 +94,7 @@ function formParams(values: Values): UpdateFormParams {
     ["button", "button_label"],
     ["success-message", "success_message"],
     ["redirect-url", "redirect_url"],
+    ["domain", "domain"],
   ] as const;
   for (const [option, field] of texts) {
     const v = str(values, option);
@@ -101,6 +115,15 @@ function formParams(values: Values): UpdateFormParams {
   if (topics) params.topic_ids = topics;
   const optIn = onOff(values, "double-opt-in");
   if (optIn !== undefined) params.double_opt_in = optIn;
+  const check = onOff(values, "check-addresses");
+  if (check !== undefined) params.check_addresses = check;
+  const siteKey = str(values, "turnstile-site-key");
+  const secretKey = (await content(ctx, values, "turnstile-secret-key"))?.trim();
+  if (siteKey !== undefined || secretKey !== undefined) {
+    params.turnstile = { ...(siteKey !== undefined ? { site_key: siteKey } : {}), ...(secretKey !== undefined ? { secret_key: secretKey } : {}) };
+  }
+  const landing = await content(ctx, values, "page");
+  if (landing !== undefined) params.page = jsonObject({ "page-file": landing }, "page-file");
   const from = str(values, "confirm-from");
   const subject = str(values, "confirm-subject");
   if (from !== undefined || subject !== undefined) {
@@ -117,7 +140,7 @@ const create: Command = {
   postilon forms create --name Newsletter --title "Join our newsletter" --field first_name="First name" \\
     --segment seg_… --confirm-from "Acme <news@acme.com>"`,
   async run(ctx, { values }) {
-    const params = formParams(values);
+    const params = await formParams(ctx, values);
     if (!params.name) throw new UsageError("--name is required.");
     const f = await ctx.client().forms.create({ ...params, name: params.name });
     ctx.print(f, () => `Created ${f.id}: ${f.url}`);
@@ -129,9 +152,9 @@ const update: Command = {
   args: ["<id>"],
   options: formOptions,
   help: formHelp,
-  notes: "Options left out keep their value. --field, --segment and --topic replace the whole list.",
+  notes: "Options left out keep their value. --field, --segment and --topic replace the whole list, and so do sections and links in --page-file.",
   async run(ctx, { values, positionals: [id] }) {
-    const params = formParams(values);
+    const params = await formParams(ctx, values);
     if (!Object.keys(params).length) throw new UsageError("Nothing to change: give at least one option.");
     const f = await ctx.client().forms.update(id!, params);
     ctx.print(f, () => `Updated ${f.id}.`);

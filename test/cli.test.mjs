@@ -809,6 +809,26 @@ describe("forms", () => {
     }
     assert.equal(calls.length, 2);
   });
+
+  it("sets the captcha, the domain and the landing page", async () => {
+    const calls = mockFetch(() => json(200, { ...form, domain: "acme.com", check_addresses: true, turnstile: { site_key: "0x4A" } }));
+    const file = join(dir, "page.json");
+    const landing = { image_url: "https://acme.com/a.png", sections: [{ type: "text", title: "Hi", text: "Hello" }] };
+    writeFileSync(file, JSON.stringify(landing));
+    writeFileSync(join(dir, "secret"), "0xSECRET\n");
+    const res = await cli([
+      "forms", "update", "frm_1", "--turnstile-site-key", "0x4A", "--turnstile-secret-key-file", join(dir, "secret"), "--domain", "acme.com",
+      "--check-addresses", "on", "--page-file", file,
+    ]);
+    assert.equal(res.stdout, "Updated frm_1.\n", res.stderr);
+    assert.deepEqual(calls[0].body, { domain: "acme.com", check_addresses: true, turnstile: { site_key: "0x4A", secret_key: "0xSECRET" }, page: landing });
+    await cli(["forms", "update", "frm_1", "--turnstile-site-key", "", "--domain", ""]);
+    assert.deepEqual(calls[1].body, { domain: "", turnstile: { site_key: "" } });
+    assert.match((await cli(["forms", "get", "frm_1"])).stdout, /Domain +acme\.com\n[^]*Address check +on\nCaptcha +on\n/);
+    writeFileSync(file, "[]");
+    assert.equal((await cli(["forms", "update", "frm_1", "--page-file", file])).code, 2);
+    assert.equal(calls.length, 3);
+  });
 });
 
 describe("webhooks listen", () => {
