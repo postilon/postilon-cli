@@ -1,5 +1,5 @@
 import type { UpdateWebhookParams, Webhook, WebhookEventType } from "@postilon/node";
-import { list as listOf, onOff, page, pageHelp, pageOptions, str } from "../args.js";
+import { list as listOf, onOff, page, pageHelp, pageOptions, pairs, str } from "../args.js";
 import { UsageError, type Command, type Group } from "../context.js";
 import { details, listTable, truncate, when } from "../format.js";
 import { listen } from "./listen.js";
@@ -11,6 +11,7 @@ function webhookDetails(w: Webhook): string {
     ["Description", w.description],
     ["Events", w.subscribed_events.join(", ")],
     ["Batches", w.batch ? "yes" : "no"],
+    ["Headers", w.header_names?.join(", ")],
     ["Active", w.is_active ? "yes" : "no"],
     ["Turned off", w.disabled_reason],
     ["Failing since", when(w.failing_since)],
@@ -49,21 +50,24 @@ const get: Command = {
 const add: Command = {
   summary: "Add a webhook endpoint",
   args: ["<url>"],
-  options: { events: { type: "string", multiple: true }, description: { type: "string" }, batch: { type: "boolean" } },
+  options: { events: { type: "string", multiple: true }, description: { type: "string" }, batch: { type: "boolean" }, header: { type: "string", multiple: true } },
   help: [
     ["--events <type>", "Event to send, such as email.bounced; repeat or separate with commas (default: all)"],
     ["--description <text>", "A note for yourself"],
     ["--batch", "Send events in batches: an array of up to 100 in one request"],
+    ["--header <name: value>", "Add a header to every request, such as a key the service wants; repeat for up to 10"],
   ],
   notes: "See the event types with: postilon webhooks events",
   async run(ctx, { values, positionals: [url] }) {
     const events = listOf(values, "events") as WebhookEventType[] | undefined;
     const description = str(values, "description");
+    const headers = Object.fromEntries(pairs(values, "header", ":"));
     const w = await ctx.client().webhooks.create({
       url: url!,
       ...(description !== undefined && { description }),
       ...(events && { subscribed_events: events }),
       ...(values.batch === true && { batch: true }),
+      ...(values.header !== undefined && { headers }),
     });
     ctx.print(w, () => `${webhookDetails(w)}\n\nVerify deliveries with the signing secret: https://postilon.com/docs/webhooks`);
   },
@@ -77,6 +81,8 @@ const update: Command = {
     description: { type: "string" },
     events: { type: "string", multiple: true },
     batch: { type: "string" },
+    header: { type: "string", multiple: true },
+    "remove-header": { type: "string", multiple: true },
     enable: { type: "boolean" },
     disable: { type: "boolean" },
   },
@@ -85,8 +91,11 @@ const update: Command = {
     ["--description <text>", "New description"],
     ["--events <type>", "Replace the events; repeat or separate with commas"],
     ["--batch <on|off>", "Send events in batches: an array of up to 100 in one request"],
+    ["--header <name: value>", "Add or replace a header of its requests; the others stay"],
+    ["--remove-header <name>", "Remove a header; repeat or separate with commas"],
     ["--enable, --disable", "Turn deliveries on or off"],
   ],
+  notes: "Header values are never shown again. A --url on another host needs every header again, or --remove-header.",
   async run(ctx, { values, positionals: [id] }) {
     if (values.enable && values.disable) throw new UsageError("Use --enable or --disable, not both.");
     const params: UpdateWebhookParams = {};
@@ -98,9 +107,12 @@ const update: Command = {
     if (events) params.subscribed_events = events;
     const batch = onOff(values, "batch");
     if (batch !== undefined) params.batch = batch;
+    const headers: Record<string, string | null> = Object.fromEntries(pairs(values, "header", ":"));
+    for (const name of listOf(values, "remove-header") ?? []) headers[name] = null;
+    if (Object.keys(headers).length) params.headers = headers;
     if (values.enable) params.is_active = true;
     if (values.disable) params.is_active = false;
-    if (Object.keys(params).length === 0) throw new UsageError("Pass --url, --description, --events, --batch, --enable or --disable.");
+    if (Object.keys(params).length === 0) throw new UsageError("Pass --url, --description, --events, --batch, --header, --remove-header, --enable or --disable.");
     const w = await ctx.client().webhooks.update(id!, params);
     ctx.print(w, () => webhookDetails(w));
   },

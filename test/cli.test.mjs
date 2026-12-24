@@ -293,6 +293,13 @@ describe("emails", () => {
     assert.match(stdout, /Digest +comments, over 30 minutes: 3 emails in one\n/);
   });
 
+  it("makes a link to an email", async () => {
+    const calls = mockFetch(() => json(200, { url: "https://api.postilon.com/t/s/msg_1?signature=x", expires_at: "2026-12-26T09:00:00Z" }));
+    const { stdout } = await cli(["emails", "share", "msg_1"]);
+    assert.deepEqual([calls[0].method, calls[0].path], ["POST", "/v1/emails/msg_1/share"]);
+    assert.match(stdout, /^https:\/\/api\.postilon\.com\/t\/s\/msg_1\?signature=x\n\nAnyone .* until 2026-12-26 09:00 UTC\.\n$/);
+  });
+
   it("checks an email, and exits with 1 on an error only", async () => {
     writeFileSync(join(dir, "body.html"), "<a href='https://acme.com/gone'>Go</a>");
     let issue = { code: "broken_link", severity: "error", message: "https://acme.com/gone answers 404." };
@@ -885,6 +892,18 @@ describe("webhooks", () => {
   });
 });
 
+describe("webhook headers", () => {
+  it("adds, replaces and removes headers, and shows their names only", async () => {
+    const calls = mockFetch(() => json(200, { id: "wh_1", url: "https://acme.com/hook", subscribed_events: ["*"], header_names: ["Authorization", "X-Team"], is_active: true }));
+    const added = await cli(["webhooks", "add", "https://acme.com/hook", "--header", "Authorization: Bearer a:b", "--header", "X-Team: ops"]);
+    assert.deepEqual(calls[0].body.headers, { Authorization: "Bearer a:b", "X-Team": "ops" });
+    assert.match(added.stdout, /Headers +Authorization, X-Team\n/);
+    await cli(["webhooks", "update", "wh_1", "--header", "X-Team: dev", "--remove-header", "Authorization"]);
+    assert.deepEqual(calls[1].body, { headers: { "X-Team": "dev", Authorization: null } });
+    assert.equal((await cli(["webhooks", "add", "https://acme.com/hook", "--header", "X-Team"])).code, 2);
+  });
+});
+
 describe("webhook batches", () => {
   it("turns batches on and off, and shows why an endpoint was turned off", async () => {
     const calls = mockFetch(() => json(200, { id: "wh_1", url: "https://acme.com/hook", subscribed_events: ["*"], batch: true, is_active: false, disabled_reason: "Failed for 3 days." }));
@@ -909,12 +928,28 @@ describe("forwarding", () => {
     assert.equal(added.code, 0, added.stderr);
     assert.deepEqual([calls[0].method, calls[0].path, calls[0].body], ["POST", "/v1/forwarding-rules", { recipient: "billing@reply.acme.com", forward_to: ["a@acme.com", "b@acme.com"], from_contains: "@stripe.com" }]);
     const { stdout } = await cli(["forwarding", "list"]);
-    assert.match(stdout, /fwd_1 +billing@reply\.acme\.com +a@acme\.com, b@acme\.com +@stripe\.com +any +on\n/);
+    assert.match(stdout, /fwd_1 +billing@reply\.acme\.com +a@acme\.com, b@acme\.com +@stripe\.com +any +any +on\n/);
     assert.match(stdout, /fwd_2 .* not receiving\n/);
     assert.equal((await cli(["forwarding", "disable", "fwd_1"])).stdout, "Disabled fwd_1.\n");
     assert.deepEqual([calls[2].method, calls[2].path, calls[2].body], ["PATCH", "/v1/forwarding-rules/fwd_1", { enabled: false }]);
     assert.equal((await cli(["forwarding", "remove", "fwd_1"])).stdout, "Deleted fwd_1.\n");
     assert.equal((await cli(["forwarding", "add", "billing@reply.acme.com"])).code, 2);
+  });
+});
+
+describe("forwarding conditions", () => {
+  it("adds a rule by header and pattern that goes to a webhook", async () => {
+    const rule = {
+      id: "fwd_1", recipient: "in@reply.acme.com", from_contains: "", subject_contains: "^invoice", header_name: "List-Id", header_contains: "news", regex: true,
+      forward_to: [], webhook_id: "wh_1", enabled: true, receiving: true, created_at: "2026-12-23T09:00:00Z",
+    };
+    const calls = mockFetch((c) => json(200, c.method === "GET" ? page([rule]) : rule));
+    const added = await cli(["forwarding", "add", rule.recipient, "--webhook", "wh_1", "--subject-contains", "^invoice", "--header", "List-Id", "--header-contains", "news", "--regex"]);
+    assert.equal(added.code, 0, added.stderr);
+    assert.deepEqual(calls[0].body, { recipient: rule.recipient, webhook_id: "wh_1", subject_contains: "^invoice", header_name: "List-Id", header_contains: "news", regex: true });
+    assert.match(added.stdout, /Subject matches +\^invoice\nHeader matches +List-Id: news\nWebhook +wh_1\n/);
+    assert.match((await cli(["forwarding", "list"])).stdout, /fwd_1 +in@reply\.acme\.com +wh_1 +any +\^invoice +List-Id: news +on\n/);
+    assert.equal((await cli(["forwarding", "add", rule.recipient, "--webhook", "wh_1", "--header-contains", "news"])).code, 2);
   });
 });
 
@@ -1368,6 +1403,17 @@ describe("broadcasts", () => {
     assert.equal((await cli(["broadcasts", "winner", "bc_1", "c"])).stdout, "Sending version C of bc_1 to the rest of the segment.\n");
   });
 
+  it("sends at each contact's usual time, shows what the limit held back, and copies a broadcast", async () => {
+    const calls = mockFetch((c) => json(200, c.path.endsWith("/duplicate") ? { ...broadcast, id: "bc_2", status: "draft" } : { ...broadcast, best_time: true, stats: { recipients: 9, delivered: 5, opened: 0, clicked: 0, bounced: 0, complained: 0, unsubscribed: 0, failed: 0, canceled: 0, limited: 4 } }));
+    await cli(["broadcasts", "create", "--name", "News", "--best-time"]);
+    assert.deepEqual(calls[0].body, { name: "News", best_time: true });
+    const { stdout } = await cli(["broadcasts", "get", "bc_1"]);
+    assert.match(stdout, /Send time +each contact's usual time\n/);
+    assert.match(stdout, /\n4 not sent, because the contact had already got as many marketing emails as your limit allows\.\n$/);
+    assert.equal((await cli(["broadcasts", "duplicate", "bc_1"])).stdout, "Copied bc_1 to bc_2, a draft.\n");
+    assert.deepEqual([calls[2].method, calls[2].path], ["POST", "/v1/broadcasts/bc_1/duplicate"]);
+  });
+
   it("shows why a broadcast went back to draft unsent", async () => {
     const unsent = { ...broadcast, status: "draft", status_reason: "card_required" };
     mockFetch((c) => (c.path === "/v1/broadcasts" ? json(200, page([unsent])) : json(200, unsent)));
@@ -1431,6 +1477,18 @@ describe("automations and events", () => {
     assert.equal(calls[1].query.status, "running,quota_exceeded");
     assert.match(runs.stdout, /run_1 +jane@example\.com +quota_exceeded \(card_required\) +welcome/);
     assert.equal((await cli(["automations", "list", "--status", "on"])).code, 2);
+  });
+
+  it("shows the goal and what ends a run, and copies an automation", async () => {
+    const paid = { event_name: "order.paid", filter_rule: { type: "rule", field: "event.total", operator: "gt", value: 10 } };
+    const stats = { runs: 9, running: 1, completed: 4, failed: 1, canceled: 2, skipped: 1, quota_exceeded: 0, exited: 3, emails: 5, goal_reached: 2 };
+    const rule = { type: "rule", field: "contact.plan", operator: "eq", value: "pro" };
+    const calls = mockFetch((c) => json(200, c.method === "POST" ? { ...automation, id: "aut_2", status: "draft" } : { ...automation, goal: paid, exit_events: [{ event_name: "order.refunded" }, paid], exit_condition: rule, stats }));
+    const { stdout } = await cli(["automations", "get", "aut_1"]);
+    assert.match(stdout, /Goal +order\.paid if event\.total gt 10\nEnds on +order\.refunded; order\.paid if event\.total gt 10\nEnds when +contact\.plan eq "pro"\n/);
+    assert.match(stdout, /\n\n2 of 9 runs reached the goal\.\n$/);
+    assert.equal((await cli(["automations", "duplicate", "aut_1"])).stdout, "Copied aut_1 to aut_2, a draft.\n");
+    assert.equal(calls[1].path, "/v1/automations/aut_1/duplicate");
   });
 
   it("shows run counts with canceled runs", async () => {
@@ -1612,6 +1670,31 @@ describe("automations and events", () => {
       assert.equal((await cli(argv)).code, 2, argv.join(" "));
     }
     assert.equal(calls.length, 1);
+  });
+});
+
+describe("marketing and audit log", () => {
+  it("shows usage, and sets the limit per contact and turns it off", async () => {
+    const usage = { contacts: 1200, contacts_limit: 5000, segments: 3, segments_limit: -1, emails_this_month: 10, emails_limit: 50000, automation_runs_this_month: 7, card_saved: true, plan: "contacts_5000" };
+    const calls = mockFetch((c) => json(200, c.path.endsWith("/usage") ? usage : { postal_address: "1 Road", contact_limit: null, ...c.body }));
+    assert.match((await cli(["marketing", "usage"])).stdout, /Contacts +1,200 of 5,000\nSegments +3\n/);
+    assert.match((await cli(["marketing", "settings"])).stdout, /Postal address +1 Road\nLimit per contact +none\n/);
+    assert.match((await cli(["marketing", "update", "--contact-limit", "3/7"])).stdout, /Limit per contact +3 emails in 7 days\n/);
+    await cli(["marketing", "update", "--contact-limit", "off", "--postal-address", "2 Road"]);
+    assert.deepEqual(calls.slice(2).map((c) => [c.method, c.path, c.body]), [
+      ["PUT", "/v1/marketing/settings", { contact_limit: { emails: 3, days: 7 } }],
+      ["PUT", "/v1/marketing/settings", { postal_address: "2 Road", contact_limit: null }],
+    ]);
+    for (const args of [[], ["--contact-limit", "3"]]) assert.equal((await cli(["marketing", "update", ...args])).code, 2);
+  });
+
+  it("lists the audit log", async () => {
+    const entry = { id: "aud_1", actor_type: "user", actor_email: "ann@acme.com", action: "api_key.created", target_id: "key_1", target_name: "CI", created_at: "2026-12-24T09:00:00Z" };
+    const calls = mockFetch(() => json(200, page([entry, { ...entry, actor_type: "api_key", actor_email: "", actor_name: "Deploy", target_name: "" }])));
+    const { stdout } = await cli(["audit-log", "--type", "api_key", "--days", "7", "--limit", "2"]);
+    assert.deepEqual([calls[0].path, calls[0].query], ["/v1/workspaces/audit-log", { type: "api_key", days: "7", limit: "2" }]);
+    assert.match(stdout, /2026-12-24 09:00 +ann@acme\.com +api_key\.created +CI\n2026-12-24 09:00 +Deploy +api_key\.created +key_1\n/);
+    assert.equal((await cli(["audit-log", "--days", "5"])).code, 2);
   });
 });
 

@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
 import { PostilonError } from "@postilon/node";
 import { apiKeys, credits } from "./commands/api-keys.js";
+import { auditLog } from "./commands/audit-log.js";
 import { login, logout, whoami } from "./commands/auth.js";
 import { automations } from "./commands/automations.js";
 import { broadcasts } from "./commands/broadcasts.js";
@@ -13,6 +14,7 @@ import { forms } from "./commands/forms.js";
 import { forwarding } from "./commands/forwarding.js";
 import { inbound } from "./commands/inbound.js";
 import { inboxes } from "./commands/inboxes.js";
+import { marketing } from "./commands/marketing.js";
 import { segments } from "./commands/segments.js";
 import { send } from "./commands/send.js";
 import { streams } from "./commands/streams.js";
@@ -45,8 +47,10 @@ const COMMANDS: Record<string, Command | Group> = {
   broadcasts,
   automations,
   events,
+  marketing,
   "api-keys": apiKeys,
   credits,
+  "audit-log": auditLog,
 };
 
 const GLOBAL_HELP: [string, string][] = [

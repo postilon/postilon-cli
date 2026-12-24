@@ -1,6 +1,6 @@
 # @postilon/cli
 
-Send email and manage your [Postilon](https://postilon.com) account from the terminal: domains, sent and received email, inboxes, webhooks, templates, suppressions, sending streams, contacts, segments, topics, broadcasts, automations, events, API keys and credits. Needs Node.js 18.3 or later. Built on [`@postilon/node`](https://www.npmjs.com/package/@postilon/node).
+Send email and manage your [Postilon](https://postilon.com) account from the terminal: domains, sent and received email, inboxes, webhooks, templates, suppressions, sending streams, contacts, segments, topics, broadcasts, automations, events, API keys, credits and the audit log. Needs Node.js 18.3 or later. Built on [`@postilon/node`](https://www.npmjs.com/package/@postilon/node).
 
 Full documentation: [postilon.com/docs/cli](https://postilon.com/docs/cli).
 
@@ -82,11 +82,11 @@ Each folder has an `automation.json` (name, status, trigger, steps, exit events,
 | --- | --- |
 | `login`, `logout`, `whoami` | Save, remove and show the API key |
 | `send` | Send an email |
-| `emails` | `list`, `get <id>`, `check --html-file <path>` (find broken links and other problems before sending), `validate <email>...` (whether mail to an address is likely to arrive, up to 100 at once; 40 credits each), `reschedule <id> <time>`, `cancel <id>` |
+| `emails` | `list`, `get <id>`, `check --html-file <path>` (find broken links and other problems before sending), `validate <email>...` (whether mail to an address is likely to arrive, up to 100 at once; 40 credits each), `reschedule <id> <time>`, `cancel <id>`, `share <id>` (a link that shows it for 48 hours) |
 | `domains` | `list`, `get`, `add <name>`, `verify`, `update`, `remove`, `dmarc` (who sends in the domain's name) (take a name such as `acme.com` or a `dom_…` ID) |
 | `domains tracking` | `get <domain>`, `set <domain> <subdomain>`, `verify <domain>`, `remove <domain>` |
 | `inbound` | `list`, `get <id>`, `raw <id>`, `attachment <id> <index>` |
-| `forwarding` | `list`, `add <address> --to <address>`, `enable <id>`, `disable <id>`, `remove <id>` |
+| `forwarding` | `list`, `add <address> --to <address>` (or `--webhook <id>`; by sender, subject or `--header`, also as `--regex`), `enable <id>`, `disable <id>`, `remove <id>` |
 | `inboxes` | `list`, `create <address>`, `remove <inbox>`, `threads <inbox>`, `thread <inbox> <thread-id>`, `reply <inbox> <thread-id>` |
 | `webhooks` | `list`, `get`, `add <url>`, `update`, `remove`, `test`, `events`, `deliveries`, `replay <delivery-id>`, `listen <url>` (events to a server on your computer) |
 | `templates` | `list`, `get`, `create <name>`, `update`, `publish <id>`, `duplicate <id>`, `remove`, `pull`, `push` |
@@ -96,11 +96,13 @@ Each folder has an `automation.json` (name, status, trigger, steps, exit events,
 | `segments` | `list`, `create <name>` (`--conditions <json>` for a dynamic one), `remove <id>`, `contacts <id>` |
 | `topics` | `list`, `create <name> --default <opt_in\|opt_out>`, `remove <id>` |
 | `forms` | `list`, `get <id>`, `create`, `update <id>`, `submissions <id>`, `pause <id>`, `resume <id>` |
-| `broadcasts` | `list`, `get`, `create`, `send <id> [--at <time>]`, `test <id> --to <address>`, `winner <id> <a\|b>`, `cancel`, `recipients` |
-| `automations` | `list`, `get`, `activate`, `pause`, `runs <id>`, `retry <id> <run-id>`, `test-step <id> <step-key> --to <address>`, `pull`, `push` |
+| `broadcasts` | `list`, `get`, `create`, `duplicate <id>`, `send <id> [--at <time>]`, `test <id> --to <address>`, `winner <id> <a\|b>`, `cancel`, `recipients` |
+| `automations` | `list`, `get`, `duplicate <id>`, `activate`, `pause`, `runs <id>`, `retry <id> <run-id>`, `test-step <id> <step-key> --to <address>`, `pull`, `push` |
 | `events` | `send --event <name> --email <address>`, `list` |
+| `marketing` | `usage`, `settings`, `update` (`--postal-address`, `--contact-limit 3/7`) |
 | `api-keys` | `list`, `create <name>` (`--permissions emails=write,domains=read` for a key that can use only those parts of the API), `pause <id>`, `resume <id>`, `revoke <id>`, `remove <id>` |
 | `credits` | Show the plan and the credit balance |
+| `audit-log` | Show who changed what (needs a key with the Audit log permission) |
 
 `postilon <command> --help` lists each command's options.
 

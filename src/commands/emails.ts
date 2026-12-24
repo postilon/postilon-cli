@@ -135,6 +135,16 @@ const reschedule: Command = {
   },
 };
 
+const share: Command = {
+  summary: "Make a link that shows an email to anyone for 48 hours",
+  args: ["<id>"],
+  notes: "The link cannot be taken back, so do not share an email with a password reset link or a code in it.",
+  async run(ctx, { positionals: [id] }) {
+    const s = await ctx.client().emails.share(id!);
+    ctx.print(s, () => `${s.url}\n\nAnyone with the link can see the email until ${when(s.expires_at)} UTC.`);
+  },
+};
+
 const cancel: Command = {
   summary: "Cancel a queued or scheduled email",
   args: ["<id>"],
@@ -202,5 +212,5 @@ const validate: Command = {
 
 export const emails: Group = {
   summary: "List, show, check, reschedule and cancel emails, list their events, and validate addresses",
-  commands: { list, get, events, check, validate, reschedule, cancel },
+  commands: { list, get, events, check, validate, reschedule, cancel, share },
 };

@@ -1,4 +1,4 @@
-import type { Automation, AutomationCondition, AutomationRun, AutomationRunStatus } from "@postilon/node";
+import type { Automation, AutomationCondition, AutomationGoal, AutomationRun, AutomationRunStatus } from "@postilon/node";
 import { jsonObject, list as listOf, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Group } from "../context.js";
 import { details, listTable, number, table, truncate, when } from "../format.js";
@@ -92,12 +92,18 @@ function hasStep(steps: Step[], type: string): boolean {
   return steps.some((s) => s.type === type || (s.branches && (hasStep(s.branches.condition_met, type) || hasStep(s.branches.condition_not_met, type))));
 }
 
+/** `order.paid if event.total gt 10`: a goal's or an exit event. */
+const eventText = (e: AutomationGoal) => `${e.event_name}${e.filter_rule ? ` if ${condition(e.filter_rule)}` : ""}`;
+
 function automationDetails(a: Automation, names: Map<string, string>): string {
   let text = details([
     ["ID", a.id],
     ["Name", a.name],
     ["Status", a.status],
     ["Trigger", trigger(a)],
+    ["Goal", a.goal ? eventText(a.goal) : undefined],
+    ["Ends on", a.exit_events?.map(eventText).join("; ")],
+    ["Ends when", condition(a.exit_condition ?? undefined)],
     ["Activated", when(a.activated_at)],
     ["Created", when(a.created_at)],
     ["Updated", when(a.updated_at)],
@@ -113,6 +119,7 @@ function automationDetails(a: Automation, names: Map<string, string>): string {
         ["RUNS", "RUNNING", "COMPLETED", "FAILED", "CANCELED", "SKIPPED", "QUOTA EXCEEDED", "EXITED", "EMAILS"],
         [[s.runs, s.running, s.completed, s.failed, s.canceled, s.skipped, s.quota_exceeded, s.exited, s.emails].map(number)],
       );
+    if (a.goal) text += `\n\n${number(s.goal_reached)} of ${number(s.runs)} runs reached the goal.`;
   }
   return text;
 }
@@ -177,6 +184,15 @@ const get: Command = {
       for (const t of list?.data ?? []) names.set(t.id, t.name);
     }
     ctx.print(a, () => automationDetails(a, names));
+  },
+};
+
+const duplicate: Command = {
+  summary: "Copy an automation into a new draft",
+  args: ["<id>"],
+  async run(ctx, { positionals: [id] }) {
+    const a = await ctx.client().automations.duplicate(id!);
+    ctx.print(a, () => `Copied ${id} to ${a.id}, a draft.`);
   },
 };
 
@@ -258,5 +274,5 @@ is on file and the month's broadcast emails allow it. It sends real email, so it
 
 export const automations: Group = {
   summary: "Follow, activate, pause and test automations, retry runs, and keep them as files",
-  commands: { list, get, activate, pause, runs, retry: retryRun, "test-step": testStep, pull, push },
+  commands: { list, get, duplicate, activate, pause, runs, retry: retryRun, "test-step": testStep, pull, push },
 };

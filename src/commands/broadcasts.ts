@@ -38,6 +38,7 @@ function broadcastDetails(b: Broadcast): string {
     ["Segment", b.segment_id],
     ["Topic", b.topic_id],
     ["A/B test", abTest(b)],
+    ["Send time", b.best_time ? "each contact's usual time" : undefined],
     ["Recipients", b.recipients ? number(b.recipients) : undefined],
     ["Scheduled", when(b.scheduled_at)],
     ["Sent", when(b.sent_at)],
@@ -52,6 +53,8 @@ function broadcastDetails(b: Broadcast): string {
         ["DELIVERED", "OPENED", "CLICKED", "BOUNCED", "COMPLAINED", "UNSUBSCRIBED", "FAILED", "CANCELED"],
         [[s.delivered, s.opened, s.clicked, s.bounced, s.complained, s.unsubscribed, s.failed, s.canceled].map(number)],
       );
+    const { limited } = s as { limited?: number };
+    if (limited) text += `\n\n${number(limited)} not sent, because the contact had already got as many marketing emails as your limit allows.`;
     const automatic = s.machine_opened;
     if (automatic) {
       text += `\n\n${number(automatic)} of the ${number(s.opened)} opened were only loaded by the email app, such as Apple Mail, and may not have been read.`;
@@ -153,6 +156,7 @@ const create: Command = {
     "ab-sample": { type: "string" },
     "ab-metric": { type: "string" },
     "ab-wait": { type: "string" },
+    "best-time": { type: "boolean" },
     send: { type: "boolean" },
     at: { type: "string" },
   },
@@ -176,6 +180,7 @@ const create: Command = {
     ["--ab-sample <percent>", "How much of the segment the test goes to, 10 to 100 (default 20)"],
     ["--ab-metric <metric>", "What the better version has more of: opened (default) or clicked"],
     ["--ab-wait <hours>", "Hours until the winner is chosen, 1 to 72 (default 4)"],
+    ["--best-time", "Send each contact's email at the hour they usually open email, within 24 hours of the start"],
     ["--send", "Send it now instead of saving a draft"],
     ["--at <time>", 'Send it at an RFC 3339 time up to 30 days ahead, such as 2026-12-24T09:00:00Z, or "in 1 hour"'],
   ],
@@ -203,6 +208,7 @@ const create: Command = {
     if (text !== undefined) params.text = text;
     const ab = await abParams(ctx, values);
     if (ab) params.ab_test = ab;
+    if (values["best-time"]) params.best_time = true;
     const at = str(values, "at");
     if (values.send || at !== undefined) params.send = true;
     if (at !== undefined) params.scheduled_at = at;
@@ -246,6 +252,15 @@ const cancel: Command = {
   },
 };
 
+const duplicate: Command = {
+  summary: "Copy a broadcast into a new draft",
+  args: ["<id>"],
+  async run(ctx, { positionals: [id] }) {
+    const b = await ctx.client().broadcasts.duplicate(id!);
+    ctx.print(b, () => `Copied ${id} to ${b.id}, a draft.`);
+  },
+};
+
 const winner: Command = {
   summary: "End an A/B test and send one version to the rest",
   args: ["<id>", "<a|b|c|d>"],
@@ -273,5 +288,5 @@ const recipients: Command = {
 
 export const broadcasts: Group = {
   summary: "Create, send and follow broadcasts to a segment",
-  commands: { list, get, create, send, test, winner, cancel, recipients },
+  commands: { list, get, create, duplicate, send, test, winner, cancel, recipients },
 };
