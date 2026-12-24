@@ -43,7 +43,7 @@ async function allTemplates(ctx: Context): Promise<Template[]> {
 }
 
 const contentFile = (dir: string, language: string, ext: "html" | "txt") => join(dir, ["content", language, ext].filter(Boolean).join("."));
-const readIfThere = async (file: string) => (existsSync(file) ? readFile(file, "utf8") : undefined);
+export const readIfThere = async (file: string) => (existsSync(file) ? readFile(file, "utf8") : undefined);
 
 export const pull: Command = {
   summary: "Save every template's draft as files",

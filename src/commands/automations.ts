@@ -2,6 +2,7 @@ import type { Automation, AutomationCondition, AutomationRun, AutomationRunStatu
 import { jsonObject, list as listOf, page, pageHelp, pageOptions, str } from "../args.js";
 import { UsageError, type Command, type Group } from "../context.js";
 import { details, listTable, number, table, truncate, when } from "../format.js";
+import { pull, push } from "./automation-files.js";
 
 /** A step as the API returns it, loosely typed, so a step type added later still shows. */
 interface Step {
@@ -256,6 +257,6 @@ is on file and the month's broadcast emails allow it. It sends real email, so it
 };
 
 export const automations: Group = {
-  summary: "Follow, activate, pause and test automations, and retry runs",
-  commands: { list, get, activate, pause, runs, retry: retryRun, "test-step": testStep },
+  summary: "Follow, activate, pause and test automations, retry runs, and keep them as files",
+  commands: { list, get, activate, pause, runs, retry: retryRun, "test-step": testStep, pull, push },
 };

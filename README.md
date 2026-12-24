@@ -66,6 +66,16 @@ postilon automations retry aut_… run_…
 
 `--property key=value` is typed as the property is defined (`number`, `boolean` or `string`). A broadcast saved without `--send` or `--at` stays a draft. When a scheduled broadcast goes back to draft unsent, `broadcasts list` and `broadcasts get` show why (`card_required`, `contacts_over_limit` or `marketing_limit_reached`). `automations get` shows a condition's branches as indented Yes and No steps, and describes each step, such as `Wait for payment.succeeded up to 3 days`, `Opt in to Product tips (top_…)`, `Skip repeats for 7 days` or `Delete contact`; `automations runs` shows the branch each run took, what it waited for (`received`, `timed out` or `waiting until …`) and its retries. `automations test-step` sends one email step, in any branch, as a `[Test]` email, and `automations retry` retries a failed or `quota_exceeded` run; both need a live key.
 
+## Automations in Git
+
+```bash
+postilon automations pull                     # save every automation in automations/<name>/
+postilon automations push --dry-run           # show what the files would change
+postilon automations push --activate          # also change active automations, and turn on those with status active
+```
+
+Each folder has an `automation.json` (name, status, trigger, steps, exit events, exit condition and goal), and the HTML and plain text of each email step as `<step>.html` and `<step>.txt`. `push` needs a live key. Segments and topics are written by name, so the files also work in another workspace: [postilon.com/docs/cli#automations-in-git](https://postilon.com/docs/cli#automations-in-git).
+
 ## Commands
 
 | Command | Subcommands |
@@ -87,7 +97,7 @@ postilon automations retry aut_… run_…
 | `topics` | `list`, `create <name> --default <opt_in\|opt_out>`, `remove <id>` |
 | `forms` | `list`, `get <id>`, `create`, `update <id>`, `submissions <id>`, `pause <id>`, `resume <id>` |
 | `broadcasts` | `list`, `get`, `create`, `send <id> [--at <time>]`, `test <id> --to <address>`, `winner <id> <a\|b>`, `cancel`, `recipients` |
-| `automations` | `list`, `get`, `activate`, `pause`, `runs <id>`, `retry <id> <run-id>`, `test-step <id> <step-key> --to <address>` |
+| `automations` | `list`, `get`, `activate`, `pause`, `runs <id>`, `retry <id> <run-id>`, `test-step <id> <step-key> --to <address>`, `pull`, `push` |
 | `events` | `send --event <name> --email <address>`, `list` |
 | `api-keys` | `list`, `create <name>` (`--permissions emails=write,domains=read` for a key that can use only those parts of the API), `pause <id>`, `resume <id>`, `revoke <id>`, `remove <id>` |
 | `credits` | Show the plan and the credit balance |

@@ -480,6 +480,153 @@ describe("templates", () => {
   });
 });
 
+describe("automation files", () => {
+  const email = (config) => ({ key: "welcome", type: "send_email", config: { from: "Acme <hi@acme.com>", subject: "Hi", html: "<p>Hi</p>", ...config } });
+  const base = { status: "draft", trigger: { type: "event", event_name: "user.created" }, steps: [], exit_events: [], exit_condition: null, goal: null };
+  const onboarding = {
+    ...base, id: "aut_1", name: "Welcome series!", trigger: { type: "segment", segment_id: "seg_1" }, exit_events: [{ event_name: "order.paid" }],
+    exit_condition: { type: "rule", field: "topic.top_1", operator: "eq", value: false },
+    steps: [
+      email({ text: "Hi", topic_id: "top_1", design: { blocks: [1] }, ab_test: { from: "", subject: "Hello", preview_text: "", html: "<p>Hello</p>", text: "", design: null, metric: "opened", started_at: "2026-12-01T00:00:00Z" } }),
+      { key: "set", type: "contact_update", config: { properties: { segment_id: "x" } } },
+      {
+        key: "is_vip", type: "condition", config: { type: "or", rules: [{ type: "rule", field: "segment.seg_2", operator: "eq", value: true }, { type: "rule", field: "segment.seg_9", operator: "eq", value: true }] },
+        branches: { condition_met: [{ ...email({ translations: [{ language: "id", subject: "Halo", html: "<p>Halo</p>" }] }), key: "vip" }], condition_not_met: [] },
+      },
+    ],
+  };
+  const segments = [{ id: "seg_1", name: "New customers" }, { id: "seg_2", name: "VIP" }];
+  const topics = [{ id: "top_1", name: "Tips" }];
+
+  /** An API with these automations: lists leave out the configs, and `fail(call)` may answer instead. */
+  function api(automations, { fail = () => undefined, ids = {} } = {}) {
+    const calls = mockFetch((c) => {
+      const failed = fail(c);
+      if (failed) return failed;
+      if (c.path === "/v1/segments") return json(200, page(ids.segments ?? segments));
+      if (c.path === "/v1/topics") return json(200, page(ids.topics ?? topics));
+      if (c.path === "/v1/automations") return c.method === "GET" ? json(200, page(automations.map((a) => ({ ...a, steps: [] })))) : json(201, { ...base, id: "aut_new", ...c.body });
+      return json(200, automations.find((a) => c.path.includes(a.id)) ?? { ...base, id: "aut_new" });
+    });
+    return () => calls.filter((c) => c.method !== "GET").map((c) => [c.method, c.path, c.body]);
+  }
+  const read = (path) => readFileSync(join(dir, "automations", path), "utf8");
+  const write = (path, text) => {
+    mkdirSync(join(dir, "automations", path, ".."), { recursive: true });
+    writeFileSync(join(dir, "automations", path), typeof text === "string" ? text : JSON.stringify(text));
+  };
+
+  it("saves automations as files, which then change nothing", async () => {
+    const twins = [{ ...base, id: "aut_2", name: "Twin" }, { ...base, id: "aut_3", name: "Twin" }, { ...base, id: "aut_4", name: "" }];
+    const writes = api([onboarding, { ...base, id: "aut_5", name: "Welcome, series" }, ...twins]);
+    const pulled = await cli(["automations", "pull"]);
+    assert.equal(pulled.code, 0, pulled.stderr);
+    assert.match(pulled.stdout, /^welcome-series\nwelcome-series-2\nSkipped aut_2: another automation is also named "Twin".*\nSkipped aut_3.*\nSkipped aut_4: it has no name.*\n2 saved in /);
+    const meta = JSON.parse(read("welcome-series/automation.json"));
+    assert.deepEqual([meta.trigger, meta.exit_condition.field], [{ type: "segment", segment_id: "New customers" }, "topic.Tips"]);
+    assert.deepEqual(meta.steps[0].config, {
+      from: "Acme <hi@acme.com>", subject: "Hi", topic_id: "Tips", ab_test: { from: "", subject: "Hello", preview_text: "", metric: "opened" },
+    });
+    assert.deepEqual(meta.steps[1].config, { properties: { segment_id: "x" } });
+    assert.deepEqual(meta.steps[2].config.rules.map((r) => r.field), ["segment.VIP", "segment.seg_9"]);
+    assert.deepEqual(["welcome.html", "welcome.txt", "welcome.b.html", "vip.html", "vip.id.html"].map((f) => read(`welcome-series/${f}`)), ["<p>Hi</p>", "Hi", "<p>Hello</p>", "<p>Hi</p>", "<p>Halo</p>"]);
+    assert.equal(existsSync(join(dir, "automations/welcome-series/welcome.b.txt")), false);
+
+    const pushed = await cli(["automations", "push"]);
+    assert.equal(pushed.stdout, "welcome-series: unchanged\nwelcome-series-2: unchanged\n", pushed.stderr);
+    assert.deepEqual(writes(), []);
+    assert.match((await cli(["automations", "pull"])).stdout, /^welcome-series\nwelcome-series-2\n/, "the folders stay the same");
+  });
+
+  it("sends only the fields that differ, and keeps the visual editor's blocks of HTML that is the same", async () => {
+    const writes = api([onboarding]);
+    await cli(["automations", "pull"]);
+    write("welcome-series/welcome.txt", "Hello");
+    write("welcome-series/vip.id.html", "<p>Hai</p>");
+    const dry = await cli(["automations", "push", "--dry-run", "--activate"]);
+    assert.equal(dry.stdout, "welcome-series: would be updated (steps); it stays a draft, as its status is draft\n", dry.stderr);
+    assert.deepEqual(writes(), []);
+    assert.equal((await cli(["automations", "push"])).stdout, "welcome-series: updated (steps)\n");
+    const [[method, path, body]] = writes();
+    assert.deepEqual([method, path, Object.keys(body)], ["PATCH", "/v1/automations/aut_1", ["steps"]]);
+    assert.deepEqual([body.steps[0].config.text, body.steps[0].config.design, body.steps[0].config.topic_id], ["Hello", { blocks: [1] }, "top_1"]);
+    assert.equal(body.steps[2].branches.condition_met[0].config.translations[0].html, "<p>Hai</p>");
+    assert.deepEqual(body.steps[2].config.rules.map((r) => r.field), ["segment.seg_2", "segment.seg_9"]);
+
+    write("welcome-series/welcome.html", "<p>New</p>");
+    await cli(["automations", "push"]);
+    assert.equal(writes()[1][2].steps[0].config.design, undefined);
+  });
+
+  it("creates automations in another workspace, with its own segments and topics", async () => {
+    api([{ ...onboarding, steps: onboarding.steps.slice(0, 2) }]);
+    await cli(["automations", "pull"]);
+    const ids = { segments: [{ id: "seg_live", name: "New customers" }], topics: [{ id: "top_live", name: "Tips" }] };
+    let writes = api([], { ids });
+    const res = await cli(["automations", "push"]);
+    assert.equal(res.stdout, "welcome-series: created\nNew automations are drafts: `postilon automations activate <id>` turns one on, or push with --activate.\n", res.stderr);
+    const [[, , body]] = writes();
+    assert.deepEqual([body.name, body.trigger.segment_id, body.steps[0].config.topic_id, body.exit_condition.field, body.steps[0].config.ab_test.html], ["Welcome series!", "seg_live", "top_live", "topic.top_live", "<p>Hello</p>"]);
+
+    // Saved as a draft, so it is one here too until its file says otherwise.
+    writes = api([], { ids });
+    assert.equal((await cli(["automations", "push", "--activate"])).stdout, "welcome-series: created; it stays a draft, as its status is draft\n");
+    const meta = JSON.parse(read("welcome-series/automation.json"));
+    write("welcome-series/automation.json", { ...meta, status: "active" });
+    writes = api([], { ids });
+    assert.equal((await cli(["automations", "push", "--activate"])).stdout, "welcome-series: created and activated\n");
+    assert.deepEqual(writes().map(([m, p]) => [m, p]), [["POST", "/v1/automations"], ["POST", "/v1/automations/aut_new/activate"]]);
+
+    writes = api([], { ids: { segments: [], topics: [] } });
+    const missing = await cli(["automations", "push"]);
+    assert.deepEqual([missing.code, missing.stderr], [1, 'Error: welcome-series: there is no segment "New customers".\n']);
+    assert.deepEqual(writes(), []);
+  });
+
+  it("changes an active automation only with --activate, and puts the old one back when that fails", async () => {
+    const active = { ...onboarding, status: "active" };
+    let writes = api([active]);
+    await cli(["automations", "pull"]);
+    assert.equal((await cli(["automations", "push", "--activate"])).stdout, "welcome-series: unchanged\n");
+    write("welcome-series/welcome.html", "<p>New</p>");
+    assert.match((await cli(["automations", "push", "--dry-run"])).stdout, /would be updated \(steps\); it is active, so this needs --activate/);
+    const refused = await cli(["automations", "push"]);
+    assert.match(refused.stderr, /welcome-series: active, so nothing was changed. Add --activate to change it./);
+    assert.deepEqual([refused.code, writes()], [1, []]);
+    assert.equal((await cli(["automations", "push", "--activate"])).stdout, "welcome-series: updated and activated (steps)\n");
+    assert.deepEqual(writes().map(([, p]) => p), ["/v1/automations/aut_1/pause", "/v1/automations/aut_1", "/v1/automations/aut_1/activate"]);
+
+    let tries = 0;
+    writes = api([active], { fail: (c) => (c.path.endsWith("/activate") && tries++ === 0 ? json(422, { error: { code: "unsubscribe_link_required", message: "No link." } }) : undefined) });
+    const failed = await cli(["automations", "push", "--activate"]);
+    assert.deepEqual([failed.code, failed.stderr], [1, "Error: welcome-series: No link. (unsubscribe_link_required, HTTP 422)\n"]);
+    assert.deepEqual(writes().map(([, p]) => p.replace("/v1/automations/aut_1", "")), ["/pause", "", "/activate", "", "/activate"]);
+    assert.deepEqual(writes()[3][2].steps, active.steps);
+
+    writes = api([{ ...onboarding, status: "paused" }]);
+    assert.equal((await cli(["automations", "push", "--activate"])).stdout, "welcome-series: updated (steps); it stays paused\n");
+    assert.deepEqual(writes().map(([m]) => m), ["PATCH"]);
+  });
+
+  it("checks every file before it changes anything", async () => {
+    const writes = api([{ ...base, id: "aut_2", name: "Twin" }, { ...base, id: "aut_3", name: "Twin" }]);
+    assert.match((await cli(["automations", "push"])).stderr, /No automations in /);
+    write("a-new/automation.json", {});
+    for (const [text, error] of [
+      ["{", /b\/automation.json is not valid JSON/],
+      ['{"step":[]}', /unknown field "step"/],
+      ['{"status":"on"}', /status is active, draft or paused/],
+      ['{"name":"Twin"}', /b: 2 automations are named "Twin"/],
+      ['{"name":"a-new"}', /b: a-new has the same name/],
+      ['{"steps":[{"type":"delay","config":{"duration":"1 day"}}]}', /b: every step needs a key/],
+    ]) {
+      write("b/automation.json", text);
+      assert.match((await cli(["automations", "push"])).stderr, error);
+    }
+    assert.deepEqual(writes(), []);
+  });
+});
+
 describe("template files", () => {
   const base = {
     type: "template", alias: null, folder: null, layout_id: null, design: null, translations: [], variables: [], subject_template: "",
